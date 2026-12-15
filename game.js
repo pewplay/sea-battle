@@ -952,12 +952,54 @@
   }
   function broadcast() { if (room) room.replaceState(snapshot()); }
 
+  // Firebase RTDB deletes null and empty arrays/objects and stores
+  // arrays as objects with numeric keys: everything received in relay
+  // is normalized back, indices preserved (position is the cell/ship).
+  function asArray(v) {
+    if (Array.isArray(v)) return v;
+    var out = [];
+    if (v && typeof v === 'object') {
+      Object.keys(v).forEach(function (k) { out[+k] = v[k]; });
+    }
+    return out;
+  }
+  function normalizeSnapshot(snap) {
+    snap.phase = snap.phase || 'place';
+    snap.first = snap.first ? 1 : 0;
+    snap.turn = snap.turn ? 1 : 0;
+    snap.winner = typeof snap.winner === 'number' ? snap.winner : -1;
+    snap.busy = !!snap.busy;
+    var ready = asArray(snap.ready);
+    snap.ready = [!!ready[0], !!ready[1]];
+    var shots = asArray(snap.shots);
+    snap.shots = [0, 1].map(function (i) {
+      var a = asArray(shots[i]), out = [];
+      for (var j = 0; j < N * N; j++) out[j] = a[j] || 0;
+      return out;
+    });
+    var sunk = asArray(snap.sunk);
+    snap.sunk = [0, 1].map(function (i) {
+      return asArray(sunk[i]).filter(Boolean).map(function (p) { return asArray(p); });
+    });
+    var stats = asArray(snap.stats);
+    snap.stats = [0, 1].map(function (i) {
+      var s = stats[i] || {};
+      return { shots: s.shots || 0, hits: s.hits || 0, turns: s.turns || 0 };
+    });
+    snap.last = snap.last && typeof snap.last === 'object' ? snap.last : null;
+    if (snap.last && typeof snap.last.sunk !== 'number') snap.last.sunk = -1;
+    if (snap.reveal) snap.reveal = asArray(snap.reveal).filter(Boolean)
+      .map(function (p) { return asArray(p); });
+    return snap;
+  }
+
   function hostReceiveFleet(ships) {
     if (!room || !room.isHost || G.phase !== 'place' || G.ready[1]) return;
-    if (!ships || ships.length !== FLEET.length) return;
+    ships = asArray(ships);
+    if (ships.length !== FLEET.length) return;
     var b = makeBoard();
     for (var i = 0; i < ships.length; i++) {
-      var s = b.ships[i], p = ships[i];
+      var s = b.ships[i], p = asArray(ships[i]);
       if (!p || !canPlace(b, s, p[0], p[1], p[2] ? 1 : 0)) return;  // illegal fleet: refuse
       s.x = p[0]; s.y = p[1]; s.dir = p[2] ? 1 : 0; s.placed = true;
     }
@@ -979,6 +1021,7 @@
   function applySnapshot(snap) {
     if (!snap || snap.seq <= G.appliedSeq) return;
     G.appliedSeq = snap.seq;
+    snap = normalizeSnapshot(snap);
     if (room && room.isHost) return;   // host is authoritative
     if (snap.match !== G.matchId) {
       // Rematch: both deploy again, first shot swapped by the host.
