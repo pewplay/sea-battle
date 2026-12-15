@@ -1,9 +1,9 @@
 {
   "$schema": "https://raw.githubusercontent.com/pewplay/pewplay/main/schema/game.schema.json",
   "title": "Sea Battle",
-  "description": "Hide your fleet on a 10x10 grid and hunt down the computer's ships shot by shot in this free naval strategy game you play in your browser.",
-  "about": "Sea Battle is the classic hidden-fleet duel against the computer. Drag your carrier, cruiser, frigate, submarine and patrol boat onto your grid, tap to rotate them, or let the Random button deploy them for you. Ships may not touch, not even at the corners, so every placement is a small puzzle of its own.\n\nThen the shooting starts. Pick a cell in enemy waters and watch the shell fall: a white splash means open sea, a fireball means you found a ship, and every hit earns you another shot. Sink a ship and its burning wreck is revealed, while the water around it is marked as clear.\n\nThe enemy admiral has three personalities. Easy fires mostly at random, Normal sweeps in a pattern and chases every hit, and Hard calculates where your remaining ships are most likely hiding. Your wins, losses and best games are saved for each difficulty.",
-  "howToPlay": "Place all five ships on your grid without letting them touch, then press Start. Take turns firing at the enemy grid: a hit lets you fire again, a miss passes the turn to the computer. Sink all five enemy ships before the computer sinks yours to win.",
+  "description": "Hide your fleet on a 10x10 grid and hunt the other fleet shot by shot, against the computer, a friend nearby, or online.",
+  "about": "Sea Battle is the classic hidden-fleet duel. Drag your carrier, cruiser, frigate, submarine and patrol boat onto your grid, tap to rotate them, or let the Random button deploy them for you. Ships may not touch, not even at the corners, so every placement is a small puzzle of its own.\n\nThen the shooting starts. Pick a cell in enemy waters and watch the shell fall: a white splash means open sea, a fireball means you found a ship, and every hit earns you another shot. Sink a ship and its burning wreck is revealed, while the water around it is marked as clear.\n\nPlay against the computer admiral at three levels — Easy fires mostly at random, Normal sweeps in a pattern and chases every hit, and Hard calculates where your remaining ships are most likely hiding — or challenge a friend: two players can pass the same device back and forth with fleets hidden, and online you can share a room code or jump into a quick match. Your wins, losses and best games against the computer are saved for each difficulty.",
+  "howToPlay": "Place all five ships on your grid without letting them touch, then press Start. Take turns firing at the enemy grid: a hit lets you fire again, a miss passes the turn. Sink all five enemy ships before yours are sunk to win. In 2 players mode you pass the device after every miss, so fleets stay hidden; online, both admirals deploy at the same time and the host fires first, swapping after a rematch.",
   "controls": [
     {
       "input": "Drag / Click or tap",
@@ -11,7 +11,7 @@
     },
     {
       "input": "Arrow keys + Enter / Space",
-      "action": "Aim and fire with the keyboard"
+      "action": "Aim and fire with the keyboard; during placement, place the next ship"
     },
     {
       "input": "R",
@@ -26,12 +26,21 @@
     "When searching, fire on a checkerboard pattern: even the smallest ship always covers two neighbouring cells.",
     "After two hits in a row, keep firing along that line instead of trying the cells to the side.",
     "Cells next to a sunk ship are marked as clear water, so use them to rule out large areas.",
-    "Against Hard, avoid predictable layouts: mix vertical and horizontal ships and don't leave large empty areas."
+    "Against Hard, avoid predictable layouts: mix vertical and horizontal ships and don't leave large empty areas.",
+    "Online and in 2 players mode, remember where you have already fired: the clear-water marks around a sunk ship rule out every touching cell."
   ],
   "faq": [
     {
       "question": "Is Sea Battle free to play?",
       "answer": "Yes, Sea Battle is completely free and runs in your browser with no download or sign-up."
+    },
+    {
+      "question": "Can I play Sea Battle online against a friend?",
+      "answer": "Yes. Choose Online, then share the room code with a friend or start a quick match. Both of you deploy your fleets at the same time, the host fires first, and a hit earns another shot. Your fleet stays hidden: only shots and sunk ships are ever revealed."
+    },
+    {
+      "question": "Can two people play on the same device?",
+      "answer": "Yes. In 2 players mode Player 1 deploys first, then passes the device to Player 2. During the battle the device changes hands after every miss, with a pass screen hiding both fleets in between."
     },
     {
       "question": "Can I play Sea Battle on my phone or tablet?",
@@ -49,10 +58,11 @@
     "grid",
     "ships",
     "vs-computer",
-    "classic"
+    "classic",
+    "multiplayer"
   ],
   "author": "PewPlay",
-  "playMode": "SinglePlayer",
+  "playMode": "Both",
   "orientation": "any",
   "cover": "cover.png",
   "screenshots": [

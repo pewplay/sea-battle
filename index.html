@@ -3,83 +3,117 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#06182b">
+  <meta name="theme-color" content="#0a0a0f">
   <title>Sea Battle</title>
+  <script src="ui/pewplay-theme.js"></script>
+  <link rel="stylesheet" href="ui/pewplay-ui.css">
   <link rel="stylesheet" href="style.css">
 </head>
-<body>
-  <div id="app">
-    <canvas id="cv" aria-label="Sea Battle game area"></canvas>
-
-    <!-- Top bar: menu, turn indicator, sound -->
+<body class="menu">
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <symbol id="i-ship" viewBox="0 0 100 100">
+        <rect width="100" height="100" rx="18" fill="#0f4d7a"/>
+        <path d="M0 78 q12 -7 25 0 t25 0 t25 0 t25 0 V100 H0 Z" fill="#2380b1" opacity=".65"/>
+        <path d="M14 44 h52 q16 0 22 6 q-6 6 -22 6 H14 q-5 -6 0 -12 Z" fill="#c4d0db" stroke="#22303d" stroke-width="2.5"/>
+        <rect x="24" y="40" width="30" height="20" rx="4" fill="#6e7f90"/>
+        <circle cx="34" cy="50" r="5.5" fill="#e3eaf0" stroke="#22303d" stroke-width="2"/>
+        <circle cx="50" cy="50" r="5.5" fill="#e3eaf0" stroke="#22303d" stroke-width="2"/>
+        <path d="M34 47 l14 -3 M34 53 l14 3 M50 47 l14 -3 M50 53 l14 3" stroke="#22303d" stroke-width="2.4" stroke-linecap="round"/>
+        <g fill="none" stroke="#ffd66e" stroke-width="3.4" stroke-linecap="round">
+          <path d="M10 26 V12 h14 M76 12 h14 v14 M90 74 v14 H76 M24 88 H10 V74"/>
+        </g>
+        <circle cx="80" cy="24" r="4" fill="#ff5a3c"/>
+      </symbol>
+    </defs>
+  </svg>
+  <main id="app">
+    <canvas id="cv" tabindex="0" aria-label="Sea Battle game area"></canvas>
     <header id="bar">
-      <button id="btnMenu" class="icon" aria-label="Pause menu">
-        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" fill="none"/></svg>
+      <button id="btn-pause" class="pp-iconbtn" type="button" aria-label="Pause">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1.5"/><rect x="14" y="5" width="4" height="14" rx="1.5"/></svg>
       </button>
-      <div id="status" class="pill"><span class="dot"></span><span id="statusText">Deploy your fleet</span></div>
-      <button id="btnMute" class="icon" aria-label="Toggle sound">
-        <svg class="on" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></svg>
-        <svg class="off" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path d="M16.5 9.5l5 5M21.5 9.5l-5 5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      <div id="status" class="pill" aria-live="polite"><span class="dot" aria-hidden="true"></span><span id="statusText">Deploy your fleet</span></div>
+      <button id="btn-sound" class="pp-iconbtn" type="button" aria-label="Sound on" aria-pressed="true">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path class="wave" d="M16 8.5a5 5 0 0 1 0 7" fill="none" stroke-width="2" stroke-linecap="round"/></svg>
       </button>
     </header>
-
-    <!-- Placement buttons (positioned from JS) -->
     <div id="placeBar" class="hidden">
-      <button id="btnClear" class="btn">Clear</button>
-      <button id="btnRandom" class="btn">Random</button>
-      <button id="btnStart" class="btn primary" disabled>Start</button>
+      <button id="btnClear" class="pp-btn" type="button">Clear</button>
+      <button id="btnRandom" class="pp-btn" type="button">Random</button>
+      <button id="btnStart" class="pp-btn primary" type="button" disabled>Start</button>
     </div>
-
-    <button id="btnResults" class="btn primary hidden">Results</button>
-
-    <!-- Main menu -->
-    <section id="menu" class="overlay">
-      <div class="card">
-        <div class="logo"><span>Sea</span> Battle</div>
-        <p class="sub">Hide your fleet, hunt theirs. First to sink every ship wins.</p>
-        <div class="label">Admiral of the enemy fleet</div>
-        <div id="diffs" class="diffs">
-          <button class="diff" data-d="easy"><b>Easy</b><small id="recEasy">W 0 · L 0</small></button>
-          <button class="diff" data-d="normal"><b>Normal</b><small id="recNormal">W 0 · L 0</small></button>
-          <button class="diff" data-d="hard"><b>Hard</b><small id="recHard">W 0 · L 0</small></button>
+    <button id="btnResults" class="pp-btn primary hidden" type="button">Results</button>
+    <section id="start" class="pp-start" aria-labelledby="start-title">
+      <div class="pp-start-inner">
+        <header class="pp-start-head">
+          <svg class="pp-icon" viewBox="0 0 100 100" aria-hidden="true"><use href="#i-ship"/></svg>
+          <div>
+            <h1 id="start-title" class="pp-start-title">Sea Battle</h1>
+            <p class="pp-start-lead">Hide your fleet, hunt theirs. A hit earns another shot — first to sink every ship wins.</p>
+          </div>
+        </header>
+        <div class="pp-modes">
+          <article class="pp-mode">
+            <svg class="pp-mode-art" preserveAspectRatio="xMidYMid slice" viewBox="0 0 160 90" aria-hidden="true"><rect width="160" height="90" fill="#0f4d7a"/><g stroke="rgba(200,230,255,.25)"><path d="M16 0V90M32 0V90M48 0V90M64 0V90M80 0V90M96 0V90M112 0V90M128 0V90M144 0V90M0 15H160M0 30H160M0 45H160M0 60H160M0 75H160"/></g><path d="M22 56 h62 q18 0 26 7 q-8 7 -26 7 H22 q-6 -7 0 -14 Z" fill="#c4d0db" stroke="#22303d" stroke-width="2"/><rect x="36" y="52" width="34" height="22" rx="4" fill="#6e7f90"/><circle cx="46" cy="63" r="6" fill="#e3eaf0"/><circle cx="62" cy="63" r="6" fill="#e3eaf0"/><g stroke="#ff5a3c" stroke-width="4" stroke-linecap="round"><path d="M118 18 l14 14 M132 18 l-14 14"/></g><circle cx="42" cy="24" r="5" fill="#eef7ff"/><rect x="8" y="8" width="34" height="16" rx="8" fill="#161622"/><text x="25" y="19.5" text-anchor="middle" font-family="system-ui,sans-serif" font-size="10" font-weight="800" fill="#fff">CPU</text></svg>
+            <h2 class="pp-mode-title">vs Computer</h2>
+            <p class="pp-mode-text">Outguess the enemy admiral.</p>
+            <div class="pp-seg" role="group" aria-label="Computer level">
+              <button class="seg-btn lvl" type="button" data-diff="easy">Easy</button>
+              <button class="seg-btn lvl" type="button" data-diff="normal">Normal</button>
+              <button class="seg-btn lvl" type="button" data-diff="hard">Hard</button>
+            </div>
+            <button id="btn-cpu" class="pp-btn primary" type="button">Play</button>
+          </article>
+          <article class="pp-mode">
+            <svg class="pp-mode-art" preserveAspectRatio="xMidYMid slice" viewBox="0 0 160 90" aria-hidden="true"><rect width="160" height="90" fill="#0f4d7a"/><g stroke="rgba(200,230,255,.25)"><path d="M16 0V90M32 0V90M48 0V90M64 0V90M80 0V90M96 0V90M112 0V90M128 0V90M144 0V90M0 15H160M0 30H160M0 45H160M0 60H160M0 75H160"/></g><path d="M14 22 h52 q16 0 22 6 q-6 6 -22 6 H14 q-5 -6 0 -12 Z" fill="#c4d0db" stroke="#22303d" stroke-width="2"/><path d="M74 58 h52 q16 0 22 6 q-6 6 -22 6 H74 q-5 -6 0 -12 Z" fill="#b88d80" stroke="#2e1915" stroke-width="2"/><circle cx="24" cy="80" r="8" fill="#161622"/><text x="24" y="83.5" text-anchor="middle" font-family="system-ui,sans-serif" font-size="10" font-weight="800" fill="#fff">1</text><rect x="128" y="8" width="16" height="16" rx="4" fill="#161622"/><text x="136" y="19.5" text-anchor="middle" font-family="system-ui,sans-serif" font-size="10" font-weight="800" fill="#fff">2</text></svg>
+            <h2 class="pp-mode-title">2 players</h2>
+            <p class="pp-mode-text">Pass the device — fleets stay hidden.</p>
+            <button id="btn-duo" class="pp-btn primary" type="button">Play</button>
+          </article>
+          <article class="pp-mode">
+            <svg class="pp-mode-art" preserveAspectRatio="xMidYMid slice" viewBox="0 0 160 90" aria-hidden="true"><rect width="160" height="90" fill="#0f4d7a"/><g stroke="rgba(200,230,255,.25)"><path d="M16 0V90M32 0V90M48 0V90M64 0V90M80 0V90M96 0V90M112 0V90M128 0V90M144 0V90M0 15H160M0 30H160M0 45H160M0 60H160M0 75H160"/></g><path d="M30 52 h62 q18 0 26 7 q-8 7 -26 7 H30 q-6 -7 0 -14 Z" fill="#c4d0db" stroke="#22303d" stroke-width="2"/><rect x="44" y="48" width="34" height="22" rx="4" fill="#6e7f90"/><path d="M62 34a26 26 0 0 1 36 0M68 42a16 16 0 0 1 24 0" fill="none" stroke="#ffd66e" stroke-width="3.4" stroke-linecap="round"/><circle cx="80" cy="50" r="3.6" fill="#ffd66e"/></svg>
+            <h2 class="pp-mode-title">Online</h2>
+            <p class="pp-mode-text">Play a friend with a code, or a quick match.</p>
+            <button id="btn-online" class="pp-btn primary" type="button">Play online</button>
+          </article>
         </div>
-        <p id="diffInfo" class="info"></p>
-        <button id="btnPlay" class="btn primary big">Play</button>
+        <p id="record" class="pp-start-foot"></p>
       </div>
     </section>
-
-    <!-- Pause -->
-    <section id="pause" class="overlay hidden">
-      <div class="card small">
-        <h2>Paused</h2>
-        <button id="btnResume" class="btn primary big">Resume</button>
-        <button id="btnRestart" class="btn big">New game</button>
-        <button id="btnHome" class="btn big">Main menu</button>
-      </div>
-    </section>
-
-    <!-- Game over -->
-    <section id="over" class="overlay hidden">
-      <div class="card">
-        <h2 id="overTitle">Victory!</h2>
-        <p id="overSub" class="sub"></p>
-        <div class="stats">
-          <div><b id="stShots">0</b><small>Shots</small></div>
-          <div><b id="stAcc">0%</b><small>Accuracy</small></div>
-          <div><b id="stTurns">0</b><small>Turns</small></div>
-          <div><b id="stTime">0:00</b><small>Time</small></div>
+    <div id="pass" class="pp-overlay hidden">
+      <div class="pp-panel" role="dialog" aria-labelledby="pass-name">
+        <div class="pp-head">
+          <svg class="pp-icon" viewBox="0 0 100 100" aria-hidden="true"><use href="#i-ship"/></svg>
+          <div class="pp-eyebrow">Pass the device</div>
+          <h1 id="pass-name" class="pp-title">Player 1</h1>
         </div>
-        <p id="overRec" class="info"></p>
-        <div class="row">
-          <button id="btnAgain" class="btn primary big">Play again</button>
-        </div>
-        <div class="row">
-          <button id="btnSee" class="btn">See board</button>
-          <button id="btnOverMenu" class="btn">Menu</button>
+        <p id="pass-text" class="pp-text"></p>
+        <div class="pp-actions">
+          <button id="pass-ready" class="pp-btn primary" type="button">I'm ready</button>
+          <button id="pass-menu" class="pp-btn" type="button">Main menu</button>
         </div>
       </div>
-    </section>
-  </div>
+    </div>
+    <div id="overlay" class="pp-overlay hidden">
+      <div class="pp-panel" role="dialog" aria-labelledby="ov-name">
+        <div class="pp-head">
+          <svg class="pp-icon" viewBox="0 0 100 100" aria-hidden="true"><use href="#i-ship"/></svg>
+          <div id="ov-title" class="pp-eyebrow"></div>
+          <h1 id="ov-name" class="pp-title">Sea Battle</h1>
+        </div>
+        <p id="ov-text" class="pp-text"></p>
+        <div class="pp-actions">
+          <button id="ov-primary" class="pp-btn primary" type="button">Resume</button>
+          <button id="ov-secondary" class="pp-btn" type="button">Main menu</button>
+          <button id="ov-tertiary" class="pp-btn hidden" type="button">See board</button>
+        </div>
+      </div>
+    </div>
+  </main>
+  <script src="multiplayer/firebase-config.js"></script>
+  <script src="multiplayer/pewplay-mp.js"></script>
+  <script src="multiplayer/pewplay-lobby.js"></script>
   <script src="game.js"></script>
 </body>
 </html>

@@ -1,6 +1,14 @@
-/* Sea Battle — a naval grid duel against the computer.
- * Plain JavaScript, no dependencies. Everything is drawn on one canvas;
- * menus and buttons are HTML overlays.
+/* Sea Battle by PewPlay — original PewPlay game, revised.
+ * Hide your fleet on a 10x10 grid (carrier 5, cruiser 4, frigate 3,
+ * submarine 3, patrol boat 2; ships may not touch, not even at the
+ * corners) and hunt the other fleet shot by shot: a hit earns another
+ * shot, a miss passes the turn. Fleet, ship art, sounds and the three
+ * computer admirals (Easy mostly random, Normal pattern hunt + chase,
+ * Hard probability density) are kept from the original; the shell is
+ * rebuilt on the common PewPlay UI with vs Computer, 2 players on one
+ * device (pass-the-device, fleets hidden) and Online (common lobby,
+ * host arbitrates, redacted snapshot). Turn-based: no pewplay-net.js.
+ * Plain JavaScript, no dependencies; everything is drawn on one canvas.
  */
 (function () {
   'use strict';
@@ -20,6 +28,10 @@
     normal: 'Hunts in a pattern and closes in on every hit.',
     hard: 'Calculates where your ships are most likely hiding.'
   };
+  var REDUCED = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  function isLight() { return document.documentElement.getAttribute('data-theme') === 'light'; }
+  function themePop() { return isLight() ? '#17456b' : '#cfeaff'; }
+  window.addEventListener('pewplay-theme', function () { /* canvas redraws every frame */ });
 
   /* ------------------------------------------------------------------ */
   /* Storage (all keys prefixed with the game id)                        */
@@ -377,10 +389,19 @@
   /* Game state                                                           */
   /* ------------------------------------------------------------------ */
   var G = {
-    phase: 'menu',            // menu | place | battle | over
+    phase: 'menu',            // menu | place | battle | battle-end | over
+    mode: 'cpu',              // cpu | duo | online
+    mySlot: 0, viewer: 0, turnIdx: 0, first: 0, sessionFirst: 0,
+    boards: [makeBoard(), makeBoard()],
+    placeStep: 0, ready: [false, false], locked: false,
+    winner: -1, counted: false, battleStart: 0,
+    shotN: 0, lastShot: null, matchId: 1, stateSeq: 0, appliedSeq: 0,
+    againMe: false, againPeer: false,
+    lastPeerSeen: 0, lastPeerBeat: 0, beatTimer: 0, waitingShown: false, hiddenSince: 0,
+    panelOpen: false, passOpen: false,
     diff: store.get('difficulty', 'normal'),
-    player: makeBoard(),
-    enemy: makeBoard(),
+    player: null,
+    enemy: null,
     turn: 'player',
     busy: false,
     paused: false,
@@ -398,7 +419,7 @@
     lastEnemyShot: null,
     lastPlayerShot: null,
     wobble: null,              // ship that refused to rotate
-    stats: null,
+    stats: [{ shots: 0, hits: 0, turns: 0 }, { shots: 0, hits: 0, turns: 0 }],
     result: null,
     vcur: null,               // current (animated) board rectangles
     menuShips: []
@@ -406,6 +427,7 @@
   if (!DIFF_INFO[G.diff]) G.diff = 'normal';
   var rec = store.get('records', null) || {};
   ['easy', 'normal', 'hard'].forEach(function (d) { if (!rec[d]) rec[d] = { w: 0, l: 0, best: 0, bestAcc: 0 }; });
+  G.player = G.boards[0]; G.enemy = G.boards[1];
 
   function later(ms, fn) { G.timers.push({ t: G.time + ms / 1000, fn: fn }); }
 
@@ -436,7 +458,7 @@
     var land = W > H * 1.05;
     var topH = H < 520 ? 48 : 56;
     document.documentElement.style.setProperty('--bar', topH + 'px');
-    var pad = clamp(Math.min(W, H) * 0.025, 8, 18);
+    var pad = clamp(Math.min(W, H) * 0.025, 16, 18);   // >=16px from every edge (rounded corners)
     var place = G.phase === 'place';
     var o = { land: land, topH: topH, pad: pad, place: place, views: {}, status: {}, dock: null, slots: [], bar: null, hint: null, mini: null };
     var c, band;
@@ -505,7 +527,7 @@
       };
     }
     var pb = $('placeBar');
-    if (L.place && L.bar) {
+    if (L.place && L.bar && !G.locked) {
       pb.classList.remove('hidden');
       pb.style.left = L.bar.x + 'px'; pb.style.top = L.bar.y + 'px';
       pb.style.width = L.bar.w + 'px'; pb.style.height = L.bar.h + 'px';
@@ -515,11 +537,65 @@
   /* ------------------------------------------------------------------ */
   /* Phases                                                               */
   /* ------------------------------------------------------------------ */
-  function showOverlay(id, on) { $(id).classList.toggle('hidden', !on); }
+  /* ------------------------------------------------------------------ */
+  /* Modes, screens and turn flow                                         */
+  /* Boards are indexed by player slot (0/1). G.player is always the      */
+  /* viewer's own board and G.enemy the other one, so the original       */
+  /* drawing and placement code works for every mode: vs Computer         */
+  /* (viewer 0), 2 players (viewer = whoever holds the device, fleets    */
+  /* hidden behind the pass screen) and Online (viewer = my slot; the    */
+  /* guest's enemy board is a redacted shadow built from the snapshot).  */
+  /* Turn-based with no time limit on shots, so there is deliberately    */
+  /* no pewplay-net.js / latency rule 4a here: the host arbitrates, the   */
+  /* guest sends its fleet once (only to the host, only because the host  */
+  /* must resolve shots on it) and then only shot coordinates; the host  */
+  /* broadcasts shots, sunk-ship reveals and whose turn it is. Neither   */
+  /* fleet is ever in the snapshot (the host's surviving ships are       */
+  /* revealed only when the game is over, as in the original).           */
+  /* ------------------------------------------------------------------ */
+  function names() {
+    if (G.mode === 'cpu') return ['You', 'CPU'];
+    if (G.mode === 'duo') return ['Player 1', 'Player 2'];
+    return G.mySlot === 0 ? ['You', 'Rival'] : ['Rival', 'You'];
+  }
+  function setViewer(v) {
+    G.viewer = v;
+    G.player = G.boards[v];
+    G.enemy = G.boards[1 - v];
+    syncTurn();
+  }
+  function syncTurn() { G.turn = G.turnIdx === G.viewer ? 'player' : 'enemy'; }
+  function myTurn() {
+    if (G.phase !== 'battle' || G.busy || G.paused || G.panelOpen || G.passOpen) return false;
+    if (G.mode === 'duo') return G.turnIdx === G.viewer;
+    if (G.mode === 'cpu') return G.turnIdx === 0;
+    return G.turnIdx === G.mySlot;
+  }
+  function afloat(b) { return b.ships.filter(function (s) { return !s.sunk; }).length; }
 
   function setStatus(text, cls) {
     $('statusText').textContent = text;
     $('status').className = 'pill' + (cls ? ' ' + cls : '');
+    var label = 'Sea Battle. ' + text;
+    if (G.phase === 'battle' || G.phase === 'over') {
+      label += ' Your ships afloat: ' + afloat(G.player) + ' of 5. Enemy ships afloat: ' + afloat(G.enemy) + ' of 5.';
+      if (myTurn()) label += ' Aim with the arrow keys and fire with Enter, or tap a cell in enemy waters.';
+    } else if (G.phase === 'place') {
+      label += ' Drag ships onto your grid, tap a placed ship to rotate it, or press Random then Start.';
+    }
+    canvas.setAttribute('aria-label', label);
+  }
+  function turnStatus(hitAgain) {
+    var n = names();
+    if (G.mode === 'duo') {
+      setStatus(n[G.turnIdx] + (hitAgain ? ': hit! Again!' : ': fire!'), 'you');
+    } else if (G.turnIdx === G.viewer) {
+      setStatus(hitAgain ? 'Hit! Fire again!' : 'Your turn: fire!', 'you');
+    } else if (G.mode === 'cpu') {
+      setStatus(hitAgain ? 'Enemy hit! Again…' : 'Enemy aiming…', 'foe');
+    } else {
+      setStatus(hitAgain ? 'Rival hit! Again…' : "Rival's turn…", 'foe');
+    }
   }
 
   function resetFx() {
@@ -527,33 +603,105 @@
     G.lastEnemyShot = null; G.lastPlayerShot = null; G.hover = null; G.drag = null;
   }
 
+  /* ---------- common panel (pause / game over / waiting) ---------- */
+  var panelFns = [null, null, null];
+  function showPanel(eyebrow, title, text, primary, pf, secondary, sf, tertiary, tf) {
+    $('ov-title').textContent = eyebrow;
+    $('ov-name').textContent = title;
+    $('ov-text').textContent = text;
+    var btns = [$('ov-primary'), $('ov-secondary'), $('ov-tertiary')];
+    var labels = [primary, secondary, tertiary];
+    panelFns = [pf, sf, tf];
+    btns.forEach(function (b, i) {
+      b.classList.toggle('hidden', !labels[i]);
+      if (labels[i]) b.textContent = labels[i];
+    });
+    $('overlay').classList.remove('hidden');
+    G.panelOpen = true;
+    btns[0].focus();
+  }
+  function hidePanel() {
+    $('overlay').classList.add('hidden');
+    G.panelOpen = false; G.paused = false; G.waitingShown = false;
+  }
+  ['ov-primary', 'ov-secondary', 'ov-tertiary'].forEach(function (id, i) {
+    $(id).addEventListener('click', function (e) {
+      e.currentTarget.blur(); Sound.init(); Sound.play('click');
+      if (panelFns[i]) panelFns[i]();
+    });
+  });
+
+  /* ---------- pass the device (2 players, fleets hidden) ---------- */
+  var passFn = null;
+  function passTo(p, text, fn) {
+    G.passOpen = true; passFn = fn || null;
+    $('pass-name').textContent = names()[p];
+    $('pass-text').textContent = text;
+    $('pass').classList.remove('hidden');
+    $('pass-ready').focus();
+  }
+  $('pass-ready').addEventListener('click', function (e) {
+    e.currentTarget.blur(); Sound.init(); Sound.play('click');
+    G.passOpen = false;
+    $('pass').classList.add('hidden');
+    if (passFn) { var f = passFn; passFn = null; f(); }
+  });
+  $('pass-menu').addEventListener('click', function (e) {
+    e.currentTarget.blur(); Sound.play('click'); goMenu();
+  });
+
+  function updateRecord() {
+    var parts = ['easy', 'normal', 'hard'].map(function (d) {
+      var r = rec[d];
+      return d[0].toUpperCase() + d.slice(1) + ' W ' + r.w + ' · L ' + r.l + (r.best ? ' · best ' + r.best + ' shots' : '');
+    });
+    $('record').textContent = 'vs Computer records — ' + parts.join('  |  ');
+    Array.prototype.forEach.call(document.querySelectorAll('.seg-btn.lvl'), function (b) {
+      var on = b.getAttribute('data-diff') === G.diff;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
+  }
+
   function goMenu() {
-    G.phase = 'menu'; G.paused = false; G.peek = false;
+    leaveOnline();
+    G.phase = 'menu'; G.paused = false; G.peek = false; G.passOpen = false; G.locked = false;
     resetFx();
     document.body.classList.add('menu');
-    showOverlay('pause', false); showOverlay('over', false); showOverlay('menu', true);
+    hidePanel();
+    $('pass').classList.add('hidden');
+    $('start').classList.remove('hidden');
     $('btnResults').classList.add('hidden');
-    refreshMenu();
+    updateRecord();
     relayout(true);
   }
 
-  function refreshMenu() {
-    Array.prototype.forEach.call(document.querySelectorAll('.diff'), function (b) {
-      b.classList.toggle('sel', b.getAttribute('data-d') === G.diff);
-    });
-    ['easy', 'normal', 'hard'].forEach(function (d) {
-      var r = rec[d], id = 'rec' + d[0].toUpperCase() + d.slice(1);
-      $(id).textContent = 'W ' + r.w + ' · L ' + r.l;
-    });
-    $('diffInfo').textContent = DIFF_INFO[G.diff];
+  function startLocal(m, swapFirst) {
+    leaveOnline();
+    G.mode = m; G.mySlot = 0;
+    G.sessionFirst = swapFirst ? 1 - G.sessionFirst : 0;
+    G.first = G.sessionFirst;
+    startPlacement();
+    if (m === 'duo') {
+      passTo(0, 'Player 1 deploys first, then Player 2. ' + names()[G.first] +
+        ' fires first. A hit earns another shot; a miss passes the device.', function () {});
+    }
   }
 
   function startPlacement() {
-    G.phase = 'place'; G.paused = false; G.peek = false;
-    G.player = makeBoard(); G.enemy = makeBoard();
+    G.phase = 'place'; G.paused = false; G.peek = false; G.locked = false;
+    G.boards = [makeBoard(), makeBoard()];
+    G.placeStep = 0; G.ready = [false, false]; G.winner = -1; G.counted = false;
+    G.turnIdx = G.first; G.busy = false; G.shotN = 0; G.lastShot = null;
+    G.stats = [{ shots: 0, hits: 0, turns: 0 }, { shots: 0, hits: 0, turns: 0 }];
+    G.stats[G.first].turns = 1;
+    G.battleStart = 0;
     resetFx();
+    setViewer(G.mode === 'duo' ? 0 : (G.mode === 'online' ? G.mySlot : 0));
     document.body.classList.remove('menu');
-    showOverlay('menu', false); showOverlay('pause', false); showOverlay('over', false);
+    $('start').classList.add('hidden');
+    $('pass').classList.add('hidden'); G.passOpen = false;
+    hidePanel();
     $('btnResults').classList.add('hidden');
     updatePlaceUI();
     relayout(true);
@@ -561,64 +709,102 @@
 
   function updatePlaceUI() {
     var left = G.player.ships.filter(function (s) { return !s.placed; }).length;
-    $('btnStart').disabled = left > 0;
-    setStatus(left ? 'Deploy your fleet (' + left + ' left)' : 'Fleet ready. Press Start!', left ? '' : 'you');
-  }
-
-  function beginBattle() {
-    if (!allPlaced(G.player)) return;
-    randomPlace(G.enemy);
-    G.player.occ = occupancy(G.player); G.enemy.occ = occupancy(G.enemy);
-    G.phase = 'battle'; G.turn = 'player'; G.busy = false; G.peek = false;
-    G.stats = { shots: 0, hits: 0, turns: 1, eShots: 0, eHits: 0, start: G.time };
-    resetFx();
-    relayout(false);
-    Sound.play('start');
-    setStatus('Your turn: fire!', 'you');
-    later(250, function () { popText('enemy', 5, 5, 'Open fire!', '#ffe08a', 0.9); });
-  }
-
-  function setTurn(who) {
-    G.turn = who; G.peek = false;
-    relayout(false);
-    if (who === 'player') {
-      G.stats.turns++;
-      G.busy = false;
-      setStatus('Your turn: fire!', 'you');
-      Sound.play('turn');
+    $('btnStart').disabled = left > 0 || G.locked;
+    $('btnRandom').disabled = G.locked;
+    $('btnClear').disabled = G.locked;
+    $('btnStart').textContent = G.mode === 'online' ? 'Ready'
+      : (G.mode === 'duo' && G.placeStep === 0 ? 'Done' : 'Start');
+    if (G.locked) {
+      setStatus('Waiting for rival…', '');
+    } else if (G.mode === 'duo') {
+      setStatus(names()[G.viewer] + ': deploy fleet' + (left ? ' (' + left + ' left)' : ' — Done!'), left ? '' : 'you');
     } else {
-      setStatus('Enemy is aiming…', 'foe');
-      enemyTurn();
+      setStatus(left ? 'Deploy your fleet (' + left + ' left)' : 'Fleet ready — ' + $('btnStart').textContent + '!', left ? '' : 'you');
     }
   }
 
+  /* The Start / Done / Ready button, per mode. */
+  function confirmPlacement() {
+    if (G.phase !== 'place' || G.locked || !allPlaced(G.player)) return;
+    if (G.mode === 'cpu') {
+      randomPlace(G.boards[1]);
+      beginBattle();
+    } else if (G.mode === 'duo' && G.placeStep === 0) {
+      G.placeStep = 1;
+      passTo(1, 'Player 1\'s fleet is hidden. Player 2, deploy your fleet — ships may not touch, not even at the corners.',
+        function () { setViewer(1); updatePlaceUI(); relayout(true); });
+    } else if (G.mode === 'duo') {
+      passTo(G.first, 'Both fleets are hidden. ' + names()[G.first] + ' fires first. A hit earns another shot; a miss passes the device.',
+        function () { setViewer(G.first); beginBattle(); });
+    } else if (G.mode === 'online') {
+      G.locked = true;
+      G.ready[G.mySlot] = true;
+      updatePlaceUI(); relayout(true);
+      if (G.mySlot === 0) {
+        broadcast();
+        if (G.ready[1]) beginBattle();
+      } else {
+        // The guest fleet goes only to the host, who must resolve shots
+        // on it; it is never part of the broadcast snapshot.
+        var m = { k: 'fleet', ships: G.player.ships.map(function (s) { return [s.x, s.y, s.dir]; }) };
+        if (!room.sendDirect(m, { reliable: true })) room.send('fleet', m);
+      }
+    }
+  }
+
+  function beginBattle() {
+    G.boards.forEach(function (b) { b.occ = occupancy(b); });
+    G.phase = 'battle'; G.turnIdx = G.first; G.busy = false; G.peek = false; G.locked = false;
+    G.battleStart = G.time;
+    resetFx();
+    syncTurn();
+    relayout(false);
+    Sound.play('start');
+    turnStatus(false);
+    later(250, function () { popText('enemy', 5, 5, 'Open fire!', '#ffe08a', 0.9); });
+    if (G.mode === 'online' && G.mySlot === 0) broadcast();
+    if (G.mode === 'cpu' && G.turnIdx === 1) enemyTurn();
+  }
+
   function playerFire(x, y) {
-    if (G.phase !== 'battle' || G.turn !== 'player' || G.busy || G.paused) return;
-    if (G.enemy.shots[y * N + x] !== 0) { Sound.play('bad'); return; }
-    G.busy = true; G.stats.shots++;
+    if (!myTurn()) return false;
+    if (G.enemy.shots[y * N + x] !== 0) { Sound.play('bad'); return false; }
+    var shooter = G.turnIdx;
+    G.busy = true;
     G.lastPlayerShot = { x: x, y: y };
-    launchShell('enemy', x, y, function () {
-      var res = resolveShot(G.enemy, x, y);
-      if (res.hit) G.stats.hits++;
-      afterShot('player', 'enemy', x, y, res);
-    });
+    if (G.mode === 'online' && G.mySlot === 1) {
+      var m = { k: 'move', x: x, y: y };
+      if (!room.sendDirect(m, { reliable: true })) room.send('move', m);
+      setStatus('Shell away…', 'you');
+      return true;
+    }
+    launchShell('enemy', x, y, function () { resolveAndReport(shooter, x, y); });
+    return true;
+  }
+
+  function resolveAndReport(shooter, x, y) {
+    var target = G.boards[1 - shooter];
+    var res = resolveShot(target, x, y);
+    G.stats[shooter].shots++;
+    if (res.hit) G.stats[shooter].hits++;
+    G.shotN++;
+    G.lastShot = { p: shooter, x: x, y: y, hit: !!res.hit, sunk: res.sunk ? res.sunk.id : -1, n: G.shotN };
+    if (shooter === G.viewer) G.lastPlayerShot = { x: x, y: y };
+    else G.lastEnemyShot = { x: x, y: y, t: G.time };
+    afterShot(shooter, shooter === G.viewer ? 'enemy' : 'player', x, y, res);
+    if (G.mode === 'online' && G.mySlot === 0) broadcast();
   }
 
   function enemyTurn() {
     G.busy = true;
     later(650 + Math.random() * 450, function () {
-      var p = AI.choose(G.player, G.diff), x = p[0], y = p[1];
+      if (G.phase !== 'battle' || G.mode !== 'cpu') return;
+      var p = AI.choose(G.boards[0], G.diff), x = p[0], y = p[1];
       var from = G.lastEnemyShot ? [G.lastEnemyShot.x, G.lastEnemyShot.y] : [rnd(N), rnd(N)];
       G.aim = { view: 'player', fx: from[0], fy: from[1], tx: x, ty: y, t0: G.time, dur: 0.45 };
       later(520, function () {
         G.aim = null;
-        G.stats.eShots++;
-        launchShell('player', x, y, function () {
-          var res = resolveShot(G.player, x, y);
-          if (res.hit) G.stats.eHits++;
-          G.lastEnemyShot = { x: x, y: y, t: G.time };
-          afterShot('enemy', 'player', x, y, res);
-        });
+        launchShell('player', x, y, function () { resolveAndReport(1, x, y); });
       });
     });
   }
@@ -628,7 +814,7 @@
     var board = G[view];
     if (!res.hit) {
       fxSplash(view, x, y); Sound.play('splash');
-      popText(view, x, y, 'Miss', '#cfeaff', 0.55);
+      popText(view, x, y, 'Miss', themePop(), 0.55);
     } else if (!res.sunk) {
       fxExplosion(view, x, y, 1); Sound.play('boom');
       popText(view, x, y, 'Hit!', '#ffb347', 0.75);
@@ -639,69 +825,369 @@
         later(120 + i * 110, function () { fxExplosion(view, c[0], c[1], 0.7); });
       });
       var mid = shipCells(s)[Math.floor(s.len / 2)];
-      var txt = shooter === 'player' ? s.name + ' sunk!' : 'Your ' + s.name + ' sank!';
-      popText(view, mid[0], mid[1], txt, shooter === 'player' ? '#ffd166' : '#ff7a5c', 1);
-      G.shake = Math.max(G.shake, 14);
+      var txt = shooter === G.viewer ? s.name + ' sunk!' : 'Your ' + s.name + ' sank!';
+      popText(view, mid[0], mid[1], txt, shooter === G.viewer ? '#ffd166' : '#ff7a5c', 1);
+      if (!REDUCED) G.shake = Math.max(G.shake, 14);
     }
     if (allSunk(board)) {
-      later(1500, function () { endGame(shooter === 'player'); });
+      G.winner = shooter;
       G.phase = 'battle-end';
+      if (G.mode === 'online' && G.mySlot === 0) broadcast();
+      later(1500, function () { endGame(shooter); });
       return;
     }
     var delay = res.sunk ? 1300 : res.hit ? 800 : 700;
     later(delay, function () {
       if (G.phase !== 'battle') return;
       if (res.hit) {
-        if (shooter === 'player') { G.busy = false; setStatus('Hit! Fire again!', 'you'); }
-        else { setStatus('Enemy hit you! Aiming again…', 'foe'); enemyTurn(); }
-      } else setTurn(shooter === 'player' ? 'enemy' : 'player');
+        G.busy = false;
+        turnStatus(true);
+        if (G.mode === 'cpu' && G.turnIdx === 1) enemyTurn();
+      } else {
+        G.turnIdx = 1 - shooter;
+        G.stats[G.turnIdx].turns++;
+        syncTurn();
+        G.busy = false;
+        if (G.mode === 'duo') {
+          var next = G.turnIdx;
+          passTo(next, 'Miss at ' + LETTERS[x] + (y + 1) + '. ' + names()[next] +
+            ', your turn — your fleet is on the left, enemy waters on the right.',
+            function () { setViewer(next); relayout(false); turnStatus(false); });
+        } else {
+          relayout(false);
+          turnStatus(false);
+          if (G.mode === 'cpu' && G.turnIdx === 1) enemyTurn();
+        }
+      }
+      if (G.mode === 'online' && G.mySlot === 0) broadcast();
     });
   }
 
-  function endGame(won) {
-    G.phase = 'over'; G.busy = true; G.peek = false;
-    var st = G.stats, r = rec[G.diff];
+  function endGame(winner) {
+    if (G.phase === 'over') return;
+    G.phase = 'over'; G.busy = true; G.peek = false; G.winner = winner;
+    if (G.mode === 'duo') setViewer(winner);
+    var st = G.stats[winner];
     var acc = st.shots ? Math.round(st.hits / st.shots * 100) : 0;
-    var secs = Math.round(G.time - st.start);
+    var secs = Math.max(0, Math.round(G.time - G.battleStart));
+    var timeTxt = Math.floor(secs / 60) + ':' + String(secs % 60).padStart(2, '0');
+    var n = names();
+    var youWon = G.mode === 'duo' ? true : winner === G.viewer;
     var notes = [];
-    if (won) {
-      r.w++;
-      if (!r.best || st.shots < r.best) { if (r.best) notes.push('New record: fewest shots to win!'); r.best = st.shots; }
-      if (acc > r.bestAcc) { r.bestAcc = acc; }
-    } else r.l++;
-    store.set('records', rec);
-    G.result = { won: won };
-    // reveal the enemy ships that survived
+    if (G.mode === 'cpu' && !G.counted) {
+      G.counted = true;
+      var r = rec[G.diff];
+      if (winner === 0) {
+        r.w++;
+        if (!r.best || st.shots < r.best) { if (r.best) notes.push('New record: fewest shots to win!'); r.best = st.shots; }
+        if (acc > r.bestAcc) r.bestAcc = acc;
+      } else r.l++;
+      store.set('records', rec);
+    }
     relayout(false);
-    setStatus(won ? 'Victory!' : 'Defeat', won ? 'win' : 'lose');
-    Sound.play(won ? 'win' : 'lose');
-    if (won) for (var i = 0; i < 4; i++) later(i * 260, fireworkBurst);
-
-    $('overTitle').textContent = won ? 'Victory!' : 'Defeat';
-    $('overTitle').className = won ? '' : 'lose';
-    var afloat = G.player.ships.filter(function (s) { return !s.sunk; }).length;
-    $('overSub').textContent = won
-      ? 'The enemy fleet is at the bottom of the sea. ' + afloat + ' of your 5 ships survived.'
-      : (function () {
-          var n = G.enemy.ships.filter(function (s) { return !s.sunk; }).length;
-          return 'Your fleet was sunk. The enemy still had ' + n + (n === 1 ? ' ship' : ' ships') + ' afloat.';
-        })();
-    $('stShots').textContent = st.shots;
-    $('stAcc').textContent = acc + '%';
-    $('stTurns').textContent = st.turns;
-    $('stTime').textContent = Math.floor(secs / 60) + ':' + String(secs % 60).padStart(2, '0');
-    var dn = G.diff[0].toUpperCase() + G.diff.slice(1);
-    var line = dn + ' record: ' + r.w + ' win' + (r.w === 1 ? '' : 's') + ', ' + r.l + ' loss' + (r.l === 1 ? '' : 'es');
-    if (r.best) line += ' · Best: ' + r.best + ' shots';
-    $('overRec').textContent = (notes.length ? notes.join(' ') + ' ' : '') + line;
-    later(1100, function () { if (G.phase === 'over') showOverlay('over', true); });
+    var title = G.mode === 'duo' ? n[winner] + ' wins!'
+      : youWon ? 'Victory!' : 'Defeat';
+    setStatus(title, youWon ? 'win' : 'lose');
+    Sound.play(youWon ? 'win' : 'lose');
+    if (youWon && !REDUCED) for (var i = 0; i < 4; i++) later(i * 260, fireworkBurst);
+    var afloatW = afloat(G.boards[winner]);
+    var lines = [];
+    lines.push(G.mode === 'duo'
+      ? n[1 - winner] + '\'s fleet is at the bottom of the sea. ' + afloatW + ' of ' + n[winner] + '\'s 5 ships survived.'
+      : youWon
+        ? 'The enemy fleet is at the bottom of the sea. ' + afloatW + ' of your 5 ships survived.'
+        : 'Your fleet was sunk. The enemy still had ' + afloatW + (afloatW === 1 ? ' ship' : ' ships') + ' afloat.');
+    lines.push(n[winner] + ': ' + st.shots + ' shots · ' + acc + '% accuracy · ' + st.turns + ' turns · ' + timeTxt);
+    if (G.mode === 'cpu') {
+      var r2 = rec[G.diff];
+      var dn = G.diff[0].toUpperCase() + G.diff.slice(1);
+      var line = dn + ' record: ' + r2.w + ' win' + (r2.w === 1 ? '' : 's') + ', ' + r2.l + ' loss' + (r2.l === 1 ? '' : 'es');
+      if (r2.best) line += ' · Best: ' + r2.best + ' shots';
+      lines.push((notes.length ? notes.join(' ') + ' ' : '') + line);
+    }
+    lines.push(G.mode === 'online'
+      ? 'Play again if your rival agrees too — the first shot swaps.'
+      : 'The first shot swaps next game.');
+    later(1100, function () {
+      if (G.phase !== 'over') return;
+      showPanel('Game over', title, lines.join('\n'),
+        'Play again', function () {
+          hidePanel();
+          if (G.mode === 'online') requestRematch();
+          else startLocal(G.mode, true);
+        },
+        'Main menu', goMenu,
+        'See board', function () {
+          hidePanel();
+          $('btnResults').classList.remove('hidden');
+        });
+    });
   }
+
+  /* ---------- online: host arbitrates (turn-based) ---------- */
+  var room = null;
+  function snapshot() {
+    // Redacted: shots on both boards, sunk ships (already revealed by
+    // the sinking), turn and readiness. No fleet positions of ships
+    // still afloat, for either player.
+    function sunkList(b) {
+      return b.ships.filter(function (s) { return s.sunk; })
+        .map(function (s) { return [s.id, s.x, s.y, s.dir]; });
+    }
+    var snap = {
+      seq: ++G.stateSeq, match: G.matchId,
+      phase: G.phase === 'place' ? 'place' : (G.winner >= 0 ? 'over' : 'battle'),
+      first: G.first, turn: G.turnIdx, ready: G.ready.slice(),
+      shots: [Array.prototype.slice.call(G.boards[0].shots),
+              Array.prototype.slice.call(G.boards[1].shots)],
+      sunk: [sunkList(G.boards[0]), sunkList(G.boards[1])],
+      stats: G.stats, last: G.lastShot, winner: G.winner, busy: G.busy
+    };
+    if (G.winner >= 0) {
+      // Game over: reveal the host's surviving ships, as the original
+      // reveals the enemy fleet at the end.
+      snap.reveal = G.boards[0].ships.map(function (s) { return [s.id, s.x, s.y, s.dir]; });
+    }
+    return snap;
+  }
+  function broadcast() { if (room) room.replaceState(snapshot()); }
+
+  // Firebase RTDB deletes null and empty arrays/objects and stores
+  // arrays as objects with numeric keys: everything received in relay
+  // is normalized back, indices preserved (position is the cell/ship).
+  function asArray(v) {
+    if (Array.isArray(v)) return v;
+    var out = [];
+    if (v && typeof v === 'object') {
+      Object.keys(v).forEach(function (k) { out[+k] = v[k]; });
+    }
+    return out;
+  }
+  function normalizeSnapshot(snap) {
+    snap.phase = snap.phase || 'place';
+    snap.first = snap.first ? 1 : 0;
+    snap.turn = snap.turn ? 1 : 0;
+    snap.winner = typeof snap.winner === 'number' ? snap.winner : -1;
+    snap.busy = !!snap.busy;
+    var ready = asArray(snap.ready);
+    snap.ready = [!!ready[0], !!ready[1]];
+    var shots = asArray(snap.shots);
+    snap.shots = [0, 1].map(function (i) {
+      var a = asArray(shots[i]), out = [];
+      for (var j = 0; j < N * N; j++) out[j] = a[j] || 0;
+      return out;
+    });
+    var sunk = asArray(snap.sunk);
+    snap.sunk = [0, 1].map(function (i) {
+      return asArray(sunk[i]).filter(Boolean).map(function (p) { return asArray(p); });
+    });
+    var stats = asArray(snap.stats);
+    snap.stats = [0, 1].map(function (i) {
+      var s = stats[i] || {};
+      return { shots: s.shots || 0, hits: s.hits || 0, turns: s.turns || 0 };
+    });
+    snap.last = snap.last && typeof snap.last === 'object' ? snap.last : null;
+    if (snap.last && typeof snap.last.sunk !== 'number') snap.last.sunk = -1;
+    if (snap.reveal) snap.reveal = asArray(snap.reveal).filter(Boolean)
+      .map(function (p) { return asArray(p); });
+    return snap;
+  }
+
+  function hostReceiveFleet(ships) {
+    if (!room || !room.isHost || G.phase !== 'place' || G.ready[1]) return;
+    ships = asArray(ships);
+    if (ships.length !== FLEET.length) return;
+    var b = makeBoard();
+    for (var i = 0; i < ships.length; i++) {
+      var s = b.ships[i], p = asArray(ships[i]);
+      if (!p || !canPlace(b, s, p[0], p[1], p[2] ? 1 : 0)) return;  // illegal fleet: refuse
+      s.x = p[0]; s.y = p[1]; s.dir = p[2] ? 1 : 0; s.placed = true;
+    }
+    G.boards[1] = b;
+    setViewer(0);
+    G.ready[1] = true;
+    if (G.ready[0]) beginBattle();
+    else { setStatus('Rival ready — deploy!', 'you'); broadcast(); }
+  }
+  function hostReceiveMove(x, y) {
+    if (!room || !room.isHost || G.phase !== 'battle' || G.busy) return;
+    if (G.turnIdx !== 1 || x < 0 || y < 0 || x >= N || y >= N) return;
+    if (G.boards[0].shots[y * N + x] !== 0) return;
+    G.busy = true;
+    G.lastEnemyShot = { x: x, y: y, t: G.time };
+    launchShell('player', x, y, function () { resolveAndReport(1, x, y); });
+  }
+
+  function applySnapshot(snap) {
+    if (!snap || snap.seq <= G.appliedSeq) return;
+    G.appliedSeq = snap.seq;
+    snap = normalizeSnapshot(snap);
+    if (room && room.isHost) return;   // host is authoritative
+    if (snap.match !== G.matchId) {
+      // Rematch: both deploy again, first shot swapped by the host.
+      G.matchId = snap.match; G.first = snap.first;
+      G.againMe = false; G.againPeer = false;
+      startPlacement();
+      return;
+    }
+    G.first = snap.first;
+    if (snap.phase === 'place') {
+      if (snap.ready[0] && !G.locked) setStatus('Rival ready — deploy!', 'you');
+      return;
+    }
+    var wasBattle = G.phase === 'battle' || G.phase === 'battle-end';
+    var prevShot = G.lastShot ? G.lastShot.n : 0;
+    G.turnIdx = snap.turn;
+    G.stats = snap.stats;
+    G.lastShot = snap.last;
+    G.shotN = snap.last ? snap.last.n : 0;
+    // Own board: shots the host resolved on my fleet.
+    var mine = G.boards[1];
+    mine.shots.set(snap.shots[1]);
+    mine.ships.forEach(function (s) {
+      s.hits = shipCells(s).filter(function (c) { return mine.shots[c[1] * N + c[0]] === 2; }).length;
+      s.sunk = s.hits >= s.len;
+      if (s.sunk && !s.sunkT) s.sunkT = G.time;
+    });
+    mine.occ = null;
+    // Enemy shadow board: only shots and sunk-ship reveals.
+    var shadow = makeBoard();
+    shadow.shots.set(snap.shots[0]);
+    snap.sunk[0].forEach(function (p) {
+      var s = shadow.ships[p[0]];
+      s.x = p[1]; s.y = p[2]; s.dir = p[3]; s.placed = true; s.sunk = true;
+      s.hits = s.len; s.sunkT = G.time;
+    });
+    if (snap.reveal) snap.reveal.forEach(function (p) {
+      var s = shadow.ships[p[0]];
+      s.x = p[1]; s.y = p[2]; s.dir = p[3]; s.placed = true;
+    });
+    shadow.occ = null;
+    G.boards[0] = shadow;
+    setViewer(1);
+    if (!wasBattle) {
+      G.phase = 'battle'; G.locked = false; G.battleStart = G.time;
+      resetFx();
+      relayout(false);
+      Sound.play('start');
+      popText('enemy', 5, 5, 'Open fire!', '#ffe08a', 0.9);
+    }
+    G.busy = !!snap.busy;   // locked while the host resolves a shot
+    if (snap.last && snap.last.n > prevShot && wasBattle) {
+      var view = snap.last.p === 1 ? 'enemy' : 'player';
+      if (snap.last.p === 1) G.lastPlayerShot = { x: snap.last.x, y: snap.last.y };
+      else G.lastEnemyShot = { x: snap.last.x, y: snap.last.y, t: G.time };
+      if (!snap.last.hit) { fxSplash(view, snap.last.x, snap.last.y); Sound.play('splash'); popText(view, snap.last.x, snap.last.y, 'Miss', themePop(), 0.55); }
+      else if (snap.last.sunk >= 0) {
+        fxExplosion(view, snap.last.x, snap.last.y, 1.4); Sound.play('sunk');
+        var nm = FLEET[snap.last.sunk].name;
+        popText(view, snap.last.x, snap.last.y, snap.last.p === 1 ? nm + ' sunk!' : 'Your ' + nm + ' sank!',
+          snap.last.p === 1 ? '#ffd166' : '#ff7a5c', 1);
+        if (!REDUCED) G.shake = Math.max(G.shake, 14);
+      } else { fxExplosion(view, snap.last.x, snap.last.y, 1); Sound.play('boom'); popText(view, snap.last.x, snap.last.y, 'Hit!', '#ffb347', 0.75); }
+    }
+    if (snap.phase === 'over' && snap.winner >= 0) {
+      if (G.phase !== 'over' && G.phase !== 'battle-end') {
+        G.phase = 'battle-end';
+        var w = snap.winner;
+        later(1500, function () { endGame(w); });
+      }
+      return;
+    }
+    relayout(false);
+    turnStatus(!!(snap.last && snap.last.hit && snap.turn === snap.last.p));
+  }
+
+  function requestRematch() {
+    G.againMe = true;
+    if (room) { if (!room.sendDirect({ k: 'again' }, { reliable: true })) room.send('again', { k: 'again' }); }
+    showPanel('Game over', 'Sea Battle', 'Waiting for your rival to accept the rematch…',
+      'Waiting…', function () {}, 'Leave match', goMenu);
+    checkRematch();
+  }
+  function checkRematch() {
+    if (!room || !room.isHost || !G.againMe || !G.againPeer) return;
+    G.againMe = false; G.againPeer = false;
+    G.matchId++;
+    G.first = 1 - G.first;
+    hidePanel();
+    startPlacement();
+    broadcast();
+  }
+
+  function startOnline(r) {
+    room = r;
+    G.mode = 'online'; G.mySlot = r.isHost ? 0 : 1;
+    G.first = 0; G.matchId = 1;
+    G.stateSeq = 0; G.appliedSeq = 0;
+    G.againMe = false; G.againPeer = false;
+    G.lastPeerSeen = performance.now(); G.lastPeerBeat = 0; G.beatTimer = 0; G.waitingShown = false;
+    startPlacement();
+    if (r.isHost) broadcast();
+    r.on('state', function (s) { G.lastPeerSeen = performance.now(); if (s) applySnapshot(s); });
+    function onMsg(m) {
+      if (!m || m.mine) return;
+      G.lastPeerSeen = performance.now();
+      var d = m.d || m;
+      if (!d.k && m.type) d = { k: m.type, x: d.x, y: d.y, ships: d.ships };
+      if (d.k === 'fleet') hostReceiveFleet(d.ships);
+      else if (d.k === 'move') hostReceiveMove(d.x, d.y);
+      else if (d.k === 'again') { G.againPeer = true; checkRematch(); }
+    }
+    r.on('event', onMsg);
+    r.on('direct-message', onMsg);
+    r.on('players-data', function (all) {
+      Object.keys(all || {}).forEach(function (uid) {
+        if (uid !== r.uid && all[uid] && all[uid].t && all[uid].t !== G.lastPeerBeat) {
+          G.lastPeerBeat = all[uid].t; G.lastPeerSeen = performance.now();
+        }
+      });
+    });
+    r.on('player-left', function () { leftAlone('Your rival left the game.'); });
+    r.on('closed', function (ev) { if (ev && ev.reason !== 'left') leftAlone('The game was closed.'); });
+  }
+  function leftAlone(text) {
+    if (G.mode !== 'online' || G.phase === 'menu' || G.phase === 'over') return;
+    showPanel('Online', 'Sea Battle', text, 'Main menu', goMenu, null, null);
+  }
+  function leaveOnline() {
+    if (room) { var r = room; room = null; try { r.leave(); } catch (e) {} }
+  }
+
+  function togglePause() {
+    if (G.phase === 'menu' || G.passOpen) return;
+    if (G.panelOpen) { hidePanel(); return; }
+    if (G.phase === 'over') {
+      $('btnResults').classList.add('hidden');
+      endGamePanelAgain();
+      return;
+    }
+    if (G.mode === 'online') {
+      showPanel('Paused', 'Sea Battle', 'Online games keep going — your rival can still fire.',
+        'Resume', hidePanel, 'Leave game', goMenu);
+    } else {
+      G.paused = true;
+      showPanel('Paused', 'Sea Battle',
+        G.phase === 'place' ? 'Deploy your fleet, then press ' + $('btnStart').textContent + '.'
+          : 'Your ships afloat: ' + afloat(G.player) + '/5 · Enemy ships afloat: ' + afloat(G.enemy) + '/5',
+        'Resume', hidePanel,
+        'New game', function () { hidePanel(); startLocal(G.mode, false); },
+        'Main menu', goMenu);
+    }
+  }
+  function endGamePanelAgain() {
+    // Re-open the results panel after "See board".
+    var w = G.winner;
+    G.phase = 'battle-end';
+    endGame(w);
+  }
+
 
   /* ------------------------------------------------------------------ */
   /* Effects (positions are in cell units of a board, so they follow it)  */
   /* ------------------------------------------------------------------ */
   function spawn(view, p) {
-    if (G.particles.length > 900) return;
+    if (REDUCED || G.particles.length > 900) return;
     p.view = view; p.life = -(p.delay || 0);
     G.particles.push(p);
   }
@@ -732,7 +1218,7 @@
       a = Math.random() * Math.PI * 2; sp = 0.2 + Math.random() * 0.6;
       spawn(view, { kind: 'smoke', x: cx, y: cy, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 0.3, drag: 1.2, max: 1.0 + Math.random() * 0.8, size: 0.2 + Math.random() * 0.15, grow: 0.35, shade: 40 + rnd(40), delay: 0.05 });
     }
-    G.shake = Math.max(G.shake, 7 * power);
+    if (!REDUCED) G.shake = Math.max(G.shake, 7 * power);
   }
 
   function fireworkBurst() {
@@ -751,7 +1237,7 @@
 
   function launchShell(view, x, y, cb) {
     Sound.play('launch');
-    G.shells.push({ view: view, x: x, y: y, t: 0, dur: 0.5, cb: cb });
+    G.shells.push({ view: view, x: x, y: y, t: 0, dur: REDUCED ? 0.15 : 0.5, cb: cb });
   }
 
   /* ------------------------------------------------------------------ */
@@ -801,10 +1287,10 @@
         for (var j = 0; j < N * N; j++) {
           if (b.shots[j] !== 2) continue;
           var sh = shipAtCell(b, j % N, (j / N) | 0), x = j % N + 0.5, y = ((j / N) | 0) + 0.5;
-          if (!sh.sunk) {
+          if (!sh || !sh.sunk) {
             if (Math.random() < dt * 4) spawn(key, { kind: 'smoke', x: x + (Math.random() - 0.5) * 0.3, y: y, vx: 0.25, vy: -0.55, drag: 0.3, max: 1.4 + Math.random(), size: 0.13, grow: 0.45, shade: 50 + rnd(40) });
             if (Math.random() < dt * 6) spawn(key, { kind: 'spark', x: x + (Math.random() - 0.5) * 0.3, y: y, vx: (Math.random() - 0.5) * 0.3, vy: -0.6 - Math.random() * 0.6, drag: 1, max: 0.4 + Math.random() * 0.4, size: 0.035, hue: 25 + Math.random() * 25 });
-          } else if (Math.random() < dt * 0.9) {
+          } else if (sh && Math.random() < dt * 0.9) {
             spawn(key, { kind: 'smoke', x: x, y: y, vx: 0.2, vy: -0.35, drag: 0.3, max: 1.6 + Math.random(), size: 0.12, grow: 0.4, shade: 25 + rnd(20), alphaMul: 0.6 });
           }
         }
@@ -827,13 +1313,17 @@
 
   // Full-screen ocean behind everything
   function drawBackground() {
+    var light = isLight();
     var g = ctx.createLinearGradient(0, 0, 0, H);
-    g.addColorStop(0, '#0b2c4b'); g.addColorStop(1, '#041425');
+    if (light) { g.addColorStop(0, '#e8f3fb'); g.addColorStop(1, '#c9e2f2'); }
+    else { g.addColorStop(0, '#0b2c4b'); g.addColorStop(1, '#041425'); }
     ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-    var t = G.time, step = 26;
+    var t = REDUCED ? 0 : G.time, step = 26;
     ctx.lineWidth = 1.5;
     for (var r = 0, y = 10; y < H + step; y += step, r++) {
-      ctx.strokeStyle = 'rgba(150,200,255,' + (0.035 + 0.02 * Math.sin(r * 1.7 + t * 0.5)) + ')';
+      ctx.strokeStyle = light
+        ? 'rgba(23,69,107,' + (0.05 + 0.025 * Math.sin(r * 1.7 + t * 0.5)) + ')'
+        : 'rgba(150,200,255,' + (0.035 + 0.02 * Math.sin(r * 1.7 + t * 0.5)) + ')';
       ctx.beginPath();
       for (var x = -20; x <= W + 20; x += 18) {
         var yy = y + Math.sin(x * 0.018 + t * 0.9 + r * 0.8) * 4 + Math.sin(x * 0.041 - t * 0.6 + r) * 2;
@@ -842,7 +1332,7 @@
       ctx.stroke();
     }
     var v = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.3, W / 2, H / 2, Math.max(W, H) * 0.75);
-    v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,6,14,0.55)');
+    v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, light ? 'rgba(23,69,107,0.14)' : 'rgba(0,6,14,0.55)');
     ctx.fillStyle = v; ctx.fillRect(0, 0, W, H);
   }
 
@@ -987,7 +1477,7 @@
   /* ------------------------------------------------------------------ */
   function isActive(key) {
     if (G.phase === 'place') return key === 'player';
-    if (G.phase === 'battle') return (G.turn === 'player') === (key === 'enemy');
+    if (G.phase === 'battle') return (G.turnIdx === G.viewer) === (key === 'enemy');
     return false;
   }
 
@@ -1010,15 +1500,15 @@
     var ty = labelA > 0.5 ? v.y - 0.7 * c - 0.38 * c : v.y - 10;
     ctx.font = '800 ' + tSize + 'px ' + FONT;
     ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
-    var title = isEnemy ? 'ENEMY WATERS' : 'YOUR FLEET';
+    var title = isEnemy ? 'ENEMY WATERS' : (G.mode === 'duo' ? names()[G.viewer].toUpperCase() + ' FLEET' : 'YOUR FLEET');
     var tx = labelA > 0.5 ? v.x - 0.7 * c : v.x;
-    ctx.fillStyle = active ? '#ffd66e' : '#9fc0dc';
+    ctx.fillStyle = active ? (isLight() ? '#8a5a00' : '#ffd66e') : (isLight() ? '#17456b' : '#9fc0dc');
     ctx.fillText(title, tx, ty);
     if (L.mini && L.mini.key === key && G.phase !== 'place') {
       var tw = ctx.measureText(title).width;
       ctx.font = '700 11px ' + FONT;
       var hint = tw + ctx.measureText('TAP TO VIEW').width + 12 < S ? 'TAP TO VIEW' : (tw + ctx.measureText('TAP').width + 12 < S ? 'TAP' : '');
-      ctx.textAlign = 'right'; ctx.fillStyle = 'rgba(200,225,245,0.75)';
+      ctx.textAlign = 'right'; ctx.fillStyle = isLight() ? 'rgba(23,69,107,0.8)' : 'rgba(200,225,245,0.75)';
       if (hint) ctx.fillText(hint, v.x + S, ty);
     }
 
@@ -1027,14 +1517,17 @@
     if (active) { ctx.shadowColor = 'rgba(255,200,80,0.55)'; ctx.shadowBlur = 18 + Math.sin(t * 4) * 6; }
     else { ctx.shadowColor = 'rgba(0,0,0,0.5)'; ctx.shadowBlur = 16; }
     rrect(v.x - 3, v.y - 3, S + 6, S + 6, Math.min(10, c * 0.25));
-    ctx.fillStyle = active ? '#c99a3a' : '#2b4a66'; ctx.fill();
+    ctx.fillStyle = active ? '#c99a3a' : (isLight() ? '#7fa8c4' : '#2b4a66'); ctx.fill();
     ctx.restore();
 
     // sea
     ctx.save();
     ctx.beginPath(); ctx.rect(v.x, v.y, S, S); ctx.clip();
     var sg = ctx.createLinearGradient(v.x, v.y, v.x + S * 0.4, v.y + S);
-    if (isEnemy) { sg.addColorStop(0, '#1a5f86'); sg.addColorStop(1, '#0b3352'); }
+    if (isLight()) {
+      if (isEnemy) { sg.addColorStop(0, '#6fb1dd'); sg.addColorStop(1, '#3d84bd'); }
+      else { sg.addColorStop(0, '#7fc4e8'); sg.addColorStop(1, '#4a9fd8'); }
+    } else if (isEnemy) { sg.addColorStop(0, '#1a5f86'); sg.addColorStop(1, '#0b3352'); }
     else { sg.addColorStop(0, '#2380b1'); sg.addColorStop(1, '#0f4d7a'); }
     ctx.fillStyle = sg; ctx.fillRect(v.x, v.y, S, S);
     // waves
@@ -1059,7 +1552,7 @@
       ctx.fillStyle = rg; ctx.fillRect(gx - S * 0.25, gy2 - S * 0.25, S * 0.5, S * 0.5);
     }
     // grid
-    ctx.strokeStyle = 'rgba(200,230,255,0.17)'; ctx.lineWidth = 1;
+    ctx.strokeStyle = isLight() ? 'rgba(255,255,255,0.4)' : 'rgba(200,230,255,0.17)'; ctx.lineWidth = 1;
     ctx.beginPath();
     for (i = 1; i < N; i++) {
       var p = Math.round(v.x + i * c) + 0.5; ctx.moveTo(p, v.y); ctx.lineTo(p, v.y + S);
@@ -1126,7 +1619,7 @@
         var scorch = ctx.createRadialGradient(cx, cy, 0, cx, cy, c * 0.45);
         scorch.addColorStop(0, 'rgba(20,8,4,0.75)'); scorch.addColorStop(1, 'rgba(20,8,4,0)');
         ctx.fillStyle = scorch; ctx.fillRect(cx - c / 2, cy - c / 2, c, c);
-        if (!sh.sunk) {
+        if (!sh || !sh.sunk) {
           // flickering flames
           ctx.save(); ctx.globalCompositeOperation = 'lighter';
           for (var fl = 0; fl < 3; fl++) {
@@ -1137,7 +1630,7 @@
           }
           ctx.restore();
         }
-        ctx.strokeStyle = sh.sunk ? 'rgba(255,90,60,0.65)' : '#ff5a3c';
+        ctx.strokeStyle = sh && sh.sunk ? 'rgba(255,90,60,0.65)' : '#ff5a3c';
         ctx.lineWidth = Math.max(1.5, c * 0.08); ctx.lineCap = 'round';
         var e = c * 0.2;
         ctx.beginPath(); ctx.moveTo(cx - e, cy - e); ctx.lineTo(cx + e, cy + e); ctx.moveTo(cx + e, cy - e); ctx.lineTo(cx - e, cy + e); ctx.stroke();
@@ -1156,7 +1649,7 @@
     if (labelA > 0.02) {
       ctx.save();
       ctx.globalAlpha = v.a * labelA;
-      ctx.fillStyle = '#9fc0dc';
+      ctx.fillStyle = isLight() ? '#17456b' : '#9fc0dc';
       ctx.font = '700 ' + clamp(c * 0.36, 9, 16) + 'px ' + FONT;
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       for (i = 0; i < N; i++) {
@@ -1167,7 +1660,7 @@
     }
 
     // aiming reticle (player's mouse/keyboard, or the enemy's sweep)
-    if (isEnemy && G.phase === 'battle' && G.turn === 'player' && !G.busy) {
+    if (isEnemy && G.phase === 'battle' && myTurn()) {
       var h = G.hover || (G.cursor.show ? G.cursor : null);
       if (h) drawReticle(v, h.x, h.y, b.shots[h.y * N + h.x] ? 'rgba(255,255,255,0.4)' : '#ffd66e', true);
     }
@@ -1176,7 +1669,7 @@
       drawReticle(v, lerp(G.aim.fx, G.aim.tx, ease), lerp(G.aim.fy, G.aim.ty, ease), '#ff6a4d', false);
     }
     if (!active && G.phase === 'battle') {
-      ctx.fillStyle = 'rgba(2,12,26,0.22)'; ctx.fillRect(v.x, v.y, S, S);
+      ctx.fillStyle = isLight() ? 'rgba(23,69,107,0.14)' : 'rgba(2,12,26,0.22)'; ctx.fillRect(v.x, v.y, S, S);
     }
     ctx.restore();
   }
@@ -1309,7 +1802,7 @@
     ctx.save();
     if (r.label) {
       ctx.font = '800 12px ' + FONT; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
-      ctx.fillStyle = '#9fc0dc';
+      ctx.fillStyle = isLight() ? '#17456b' : '#9fc0dc';
       ctx.fillText((isEnemy ? 'ENEMY SHIPS ' : 'YOUR SHIPS ') + afloat + '/5', r.x, top + 7);
       top += 16; h -= 16;
     }
@@ -1336,7 +1829,7 @@
     });
     if (!r.label) {
       ctx.font = '800 ' + clamp(s * 0.8, 11, 17) + 'px ' + FONT; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
-      ctx.fillStyle = afloat ? '#9fc0dc' : '#ff7a5c';
+      ctx.fillStyle = afloat ? (isLight() ? '#17456b' : '#9fc0dc') : '#d63c1e';
       ctx.fillText(afloat + '/5', r.x + r.w, top + h / 2);
     }
     ctx.restore();
@@ -1349,14 +1842,14 @@
     ctx.save();
     ctx.font = '800 ' + d.title.size + 'px ' + FONT; ctx.textBaseline = 'middle';
     ctx.textAlign = d.title.center ? 'center' : 'left';
-    ctx.fillStyle = '#ffd66e';
+    ctx.fillStyle = isLight() ? '#8a5a00' : '#ffd66e';
     ctx.fillText(L.land ? 'SHIPYARD' : 'DRAG SHIPS ONTO THE GRID · TAP TO ROTATE', d.title.x, d.title.y);
     ctx.restore();
     G.player.ships.forEach(function (s) {
       var sl = L.slots[s.id];
       // empty berth outline
       ctx.save();
-      ctx.setLineDash([4, 4]); ctx.strokeStyle = 'rgba(160,205,245,0.28)'; ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 4]); ctx.strokeStyle = isLight() ? 'rgba(23,69,107,0.4)' : 'rgba(160,205,245,0.28)'; ctx.lineWidth = 1.5;
       rrect(sl.x + 1, sl.y + 1, s.len * sl.d - 2, sl.d - 2, Math.min(8, sl.d * 0.25)); ctx.stroke();
       ctx.restore();
       if (s.placed || (G.drag && G.drag.ship === s && G.drag.moved)) return;
@@ -1365,7 +1858,7 @@
     });
     if (L.hint) {
       ctx.save();
-      ctx.font = '600 ' + L.hint.size + 'px ' + FONT; ctx.fillStyle = '#a9c4dc'; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+      ctx.font = '600 ' + L.hint.size + 'px ' + FONT; ctx.fillStyle = isLight() ? '#17456b' : '#a9c4dc'; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
       L.hint.lines.forEach(function (ln, i) { ctx.fillText(ln, L.hint.x, L.hint.y + i * L.hint.size * 1.35); });
       ctx.restore();
     }
@@ -1392,7 +1885,7 @@
     ];
   }
   function updateMenuShips(dt) {
-    if (G.phase !== 'menu') return;
+    if (G.phase !== 'menu' || REDUCED) return;
     G.menuShips.forEach(function (m) {
       m.x += m.sp * m.dir * dt;
       var len = m.len * m.c;
@@ -1429,6 +1922,7 @@
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
     drawBackground();
     if (G.phase === 'menu') { drawMenuScene(); return; }
+    if (G.passOpen) return;   // fleets stay hidden while the device changes hands
     ctx.save();
     if (G.shake > 0.1) ctx.translate((Math.random() - 0.5) * G.shake, (Math.random() - 0.5) * G.shake);
     // draw the mini board first so the big one sits on top while they swap
@@ -1482,9 +1976,10 @@
 
   function onDown(e) {
     Sound.init();
-    if (G.paused) return;
+    if (G.paused || G.panelOpen || G.passOpen || G.phase === 'menu') return;
     var px = e.clientX, py = e.clientY;
     if (G.phase === 'place') {
+      if (G.locked) return;
       var cell = cellAt('player', px, py), hit = null, fromDock = false, k = 0;
       if (cell) { var r = placedShipAt(G.player, cell.x, cell.y); if (r) { hit = r.ship; k = r.k; } }
       if (!hit) {
@@ -1529,7 +2024,7 @@
     if (e.pointerType === 'mouse' && G.phase === 'battle') {
       var c = (L.land || bigKey() === 'enemy') ? cellAt('enemy', px, py) : null;
       G.hover = c; if (c) G.cursor.show = false;
-      canvas.style.cursor = c && G.turn === 'player' ? 'crosshair' : 'default';
+      canvas.style.cursor = c && myTurn() ? 'crosshair' : 'default';
     } else if (G.phase === 'place' && e.pointerType === 'mouse') {
       var over = cellAt('player', px, py);
       canvas.style.cursor = over && placedShipAt(G.player, over.x, over.y) ? 'grab' : 'default';
@@ -1565,23 +2060,33 @@
   document.addEventListener('contextmenu', function (e) { e.preventDefault(); });
 
   window.addEventListener('keydown', function (e) {
-    Sound.init();
     var k = e.key;
+    var onButton = e.target && e.target.tagName === 'BUTTON';
     if (k === 'Escape' || k === 'p' || k === 'P') {
-      if (G.phase === 'place' || G.phase === 'battle') { togglePause(); e.preventDefault(); }
+      if ((G.phase === 'place' || G.phase === 'battle' || G.phase === 'over') && !G.passOpen) {
+        Sound.init(); togglePause(); e.preventDefault();
+      }
       return;
     }
-    if (G.paused) return;
+    if (G.paused || G.panelOpen || G.passOpen || G.phase === 'menu') return;
+    Sound.init();
     if (G.phase === 'place') {
+      if (G.locked) return;
       if ((k === 'r' || k === 'R') && G.drag) {
         G.drag.ship.dir = 1 - G.drag.ship.dir;
         G.drag.k = Math.min(G.drag.k, G.drag.ship.len - 1);
         if (G.drag.moved) G.drag.snap = computeSnap(G.drag);
         Sound.play('rotate');
+      } else if ((k === 'Enter' || k === ' ') && !onButton) {
+        // Keyboard-only deployment: place the next ship, then start.
+        var next = G.player.ships.filter(function (sh) { return !sh.placed; })[0];
+        if (next) { if (autoPlace(G.player, next)) Sound.play('place'); updatePlaceUI(); }
+        else confirmPlacement();
+        e.preventDefault();
       }
       return;
     }
-    if (G.phase === 'battle' && G.turn === 'player') {
+    if (G.phase === 'battle' && myTurn()) {
       var cu = G.cursor, moved = true;
       if (k === 'ArrowLeft') cu.x = Math.max(0, cu.x - 1);
       else if (k === 'ArrowRight') cu.x = Math.min(N - 1, cu.x + 1);
@@ -1589,7 +2094,7 @@
       else if (k === 'ArrowDown') cu.y = Math.min(N - 1, cu.y + 1);
       else moved = false;
       if (moved) { cu.show = true; G.hover = null; e.preventDefault(); return; }
-      if ((k === 'Enter' || k === ' ') && cu.show) { playerFire(cu.x, cu.y); e.preventDefault(); }
+      if ((k === 'Enter' || k === ' ') && cu.show && !onButton) { playerFire(cu.x, cu.y); e.preventDefault(); }
     }
   });
 
@@ -1597,67 +2102,96 @@
   /* HTML buttons                                                         */
   /* ------------------------------------------------------------------ */
   function onClick(id, fn) {
-    $(id).addEventListener('click', function (e) { Sound.init(); Sound.play('click'); fn(e); });
+    $(id).addEventListener('click', function (e) {
+      e.currentTarget.blur(); Sound.init(); Sound.play('click'); fn(e);
+    });
   }
-  Array.prototype.forEach.call(document.querySelectorAll('.diff'), function (b) {
+  Array.prototype.forEach.call(document.querySelectorAll('.seg-btn.lvl'), function (b) {
     b.addEventListener('click', function () {
       Sound.init(); Sound.play('click');
-      G.diff = b.getAttribute('data-d'); store.set('difficulty', G.diff); refreshMenu();
+      G.diff = b.getAttribute('data-diff');
+      store.set('difficulty', G.diff);
+      updateRecord();
+      b.blur();
     });
   });
-  onClick('btnPlay', startPlacement);
-  onClick('btnRandom', function () { randomPlace(G.player); updatePlaceUI(); Sound.play('place'); });
-  onClick('btnClear', function () { G.player.ships.forEach(function (s) { s.placed = false; s.dir = 0; }); updatePlaceUI(); });
-  onClick('btnStart', beginBattle);
-  onClick('btnMenu', togglePause);
-  onClick('btnResume', togglePause);
-  onClick('btnRestart', startPlacement);
-  onClick('btnHome', goMenu);
-  onClick('btnAgain', startPlacement);
-  onClick('btnOverMenu', goMenu);
-  onClick('btnSee', function () { showOverlay('over', false); $('btnResults').classList.remove('hidden'); });
-  onClick('btnResults', function () { $('btnResults').classList.add('hidden'); showOverlay('over', true); });
-  onClick('btnMute', function () { $('btnMute').classList.toggle('muted', Sound.toggle()); });
-  $('btnMute').classList.toggle('muted', Sound.muted);
-
-  function togglePause() {
-    if (G.phase === 'over') { showOverlay('over', true); $('btnResults').classList.add('hidden'); return; }
-    if (G.phase === 'menu') return;
-    G.paused = !G.paused;
-    showOverlay('pause', G.paused);
+  onClick('btn-cpu', function () { startLocal('cpu', false); });
+  onClick('btn-duo', function () { startLocal('duo', false); });
+  onClick('btn-online', function () {
+    if (!window.PewPlayLobby) return;
+    window.PewPlayLobby.open({
+      game: GAME_ID, max: 2, title: 'Play online', gameTitle: 'Sea Battle',
+      onReady: startOnline, onCancel: goMenu
+    });
+  });
+  onClick('btnRandom', function () { if (!G.locked) { randomPlace(G.player); updatePlaceUI(); Sound.play('place'); } });
+  onClick('btnClear', function () {
+    if (G.locked) return;
+    G.player.ships.forEach(function (sh) { sh.placed = false; sh.dir = 0; });
+    updatePlaceUI();
+  });
+  onClick('btnStart', confirmPlacement);
+  onClick('btn-pause', togglePause);
+  onClick('btnResults', function () {
+    $('btnResults').classList.add('hidden');
+    endGamePanelAgain();
+  });
+  var soundBtn = $('btn-sound');
+  function syncSound() {
+    soundBtn.setAttribute('aria-pressed', String(!Sound.muted));
+    soundBtn.setAttribute('aria-label', Sound.muted ? 'Sound off' : 'Sound on');
   }
+  onClick('btn-sound', function () { Sound.toggle(); syncSound(); });
+  syncSound();
 
   /* ------------------------------------------------------------------ */
   /* Loop                                                                 */
   /* ------------------------------------------------------------------ */
   var last = performance.now();
   function frame(now) {
+    requestAnimationFrame(frame);
     var dt = Math.min(0.05, Math.max(0, (now - last) / 1000)) * (G.speed || 1);
     last = now;
-    if (!G.paused) update(dt);
-    else updateViewsOnly(dt);
+    if (!G.paused && !G.passOpen) update(dt);
     draw();
-    requestAnimationFrame(frame);
+    if (G.mode === 'online' && room && G.phase !== 'menu') {
+      G.beatTimer -= dt;
+      if (G.beatTimer <= 0) { G.beatTimer = 2; try { room.setMine({ t: Date.now() }); } catch (e) {} }
+      var silent = (now - G.lastPeerSeen) / 1000;
+      if (silent > 30 && G.phase !== 'over') { leftAlone('Your rival lost the connection or closed the game.'); G.lastPeerSeen = now; }
+      else if (silent > 9 && !G.panelOpen && G.phase !== 'over' && !G.waitingShown) {
+        G.waitingShown = true;
+        showPanel('Online', 'Sea Battle', 'Waiting for your rival…',
+          'Keep waiting', hidePanel, 'Leave game', goMenu);
+      }
+      if (silent <= 9) G.waitingShown = false;
+      if (G.hiddenSince && now - G.hiddenSince > 15000) goMenu();
+    }
   }
-  function updateViewsOnly() { /* frozen while paused */ }
 
   document.addEventListener('visibilitychange', function () {
-    if (document.hidden) Sound.suspend();
-    else { Sound.resume(); last = performance.now(); }
+    if (document.hidden) {
+      Sound.suspend();
+      G.hiddenSince = performance.now();
+      if (G.mode !== 'online' && (G.phase === 'place' || G.phase === 'battle') && !G.panelOpen && !G.passOpen) togglePause();
+    } else { Sound.resume(); G.hiddenSince = 0; last = performance.now(); }
   });
+  window.addEventListener('pagehide', leaveOnline);
   window.addEventListener('resize', resize);
   window.addEventListener('orientationchange', function () { setTimeout(resize, 120); });
 
   // Small hook used by automated tests and screenshots.
   window.SeaBattle = {
     state: G,
-    play: startPlacement,
+    play: function () { startLocal('cpu', false); },
+    duo: function () { startLocal('duo', false); },
     random: function () { randomPlace(G.player); updatePlaceUI(); },
-    start: beginBattle,
+    start: confirmPlacement,
     fire: playerFire,
     resolve: resolveShot,
     menu: goMenu,
     layout: function () { return L; },
+    snapshot: function () { return G.mode === 'online' && G.mySlot === 0 ? snapshot() : null; },
     sim: function (diff) {
       var b = makeBoard(); randomPlace(b); b.occ = occupancy(b); var n = 0;
       while (!allSunk(b) && n < 100) { var p = AI.choose(b, diff); resolveShot(b, p[0], p[1]); n++; }
