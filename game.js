@@ -9,6 +9,10 @@
  * device (pass-the-device, fleets hidden) and Online (common lobby,
  * host arbitrates, redacted snapshot). Turn-based: no pewplay-net.js.
  * Plain JavaScript, no dependencies; everything is drawn on one canvas.
+ * HUD zero-barre nei colori della carta nautica: modalità alto-sinistra,
+ * punteggio grande alto-centro (navi a galla e stato del turno),
+ * fullscreen rosso + pausa/audio alto-destra anche in menu, ping mini
+ * basso-sinistra solo online. Niente pillole, niente chip.
  */
 (function () {
   'use strict';
@@ -398,6 +402,7 @@
     shotN: 0, lastShot: null, matchId: 1, stateSeq: 0, appliedSeq: 0,
     againMe: false, againPeer: false,
     lastPeerSeen: 0, lastPeerBeat: 0, beatTimer: 0, waitingShown: false, hiddenSince: 0,
+    rtt: 0, peerBeatT: 0,
     panelOpen: false, passOpen: false,
     diff: store.get('difficulty', 'normal'),
     player: null,
@@ -456,8 +461,8 @@
 
   function computeLayout() {
     var land = W > H * 1.05;
-    var topH = H < 520 ? 48 : 56;
-    document.documentElement.style.setProperty('--bar', topH + 'px');
+    // spazio in alto per modalità/punteggio/pulsanti DOM, mai sopra le griglie
+    var topH = (!land && W <= 640) ? 156 : H <= 520 ? 86 : 126;
     var pad = clamp(Math.min(W, H) * 0.025, 16, 18);   // >=16px from every edge (rounded corners)
     var place = G.phase === 'place';
     var o = { land: land, topH: topH, pad: pad, place: place, views: {}, status: {}, dock: null, slots: [], bar: null, hint: null, mini: null };
@@ -575,7 +580,9 @@
 
   function setStatus(text, cls) {
     $('statusText').textContent = text;
-    $('status').className = 'pill' + (cls ? ' ' + cls : '');
+    var sb = $('scoreboard');
+    ['you', 'foe', 'win', 'lose'].forEach(function (c) { sb.classList.toggle(c, cls === c); });
+    syncHud();
     var label = 'Sea Battle. ' + text;
     if (G.phase === 'battle' || G.phase === 'over') {
       label += ' Your ships afloat: ' + afloat(G.player) + ' of 5. Enemy ships afloat: ' + afloat(G.enemy) + ' of 5.';
@@ -585,6 +592,39 @@
     }
     canvas.setAttribute('aria-label', label);
   }
+  // HUD nel DOM: modalità alto-sinistra, navi a galla grandi alto-centro,
+  // ping mini basso-sinistra solo online. Niente pillole, niente chip.
+  var hudCache = '';
+  function syncHud() {
+    var inGame = G.phase !== 'menu';
+    $('hud-mode').classList.toggle('hidden', !inGame);
+    $('scoreboard').classList.toggle('hidden', !inGame);
+    $('btn-pause').classList.toggle('hidden', !inGame);
+    var ping = inGame && G.mode === 'online' && G.rtt;
+    $('ping').classList.toggle('hidden', !ping);
+    if (ping) {
+      var ms = Math.round(G.rtt);
+      $('ping-ms').textContent = ms + ' ms';
+      $('ping').className = ms <= 100 ? '' : ms <= 200 ? 'warn' : 'bad';
+    }
+    if (!inGame) { hudCache = ''; return; }
+    var n = names();
+    var key = [G.mode, G.diff, G.phase, G.viewer, G.turnIdx, afloat(G.player), afloat(G.enemy)].join('|');
+    if (key === hudCache) return;
+    hudCache = key;
+    $('hud-mode-name').textContent = G.mode === 'cpu' ? 'vs Computer' : G.mode === 'duo' ? '2 Players' : 'Online';
+    $('hud-mode-sub').textContent = G.mode === 'cpu'
+      ? G.diff[0].toUpperCase() + G.diff.slice(1) + ' admiral · sink all five'
+      : G.mode === 'duo' ? 'Pass the device after every miss' : 'Sink all five ships';
+    $('sb-name-l').textContent = n[G.viewer];
+    $('sb-name-r').textContent = n[1 - G.viewer];
+    $('sb-score-l').textContent = afloat(G.player);
+    $('sb-score-r').textContent = afloat(G.enemy);
+    var mySide = G.phase === 'place' || G.turnIdx === G.viewer;
+    $('sb-side-l').classList.toggle('turn', mySide && G.phase !== 'over');
+    $('sb-side-r').classList.toggle('turn', !mySide && G.phase !== 'over');
+  }
+
   function turnStatus(hitAgain) {
     var n = names();
     if (G.mode === 'duo') {
@@ -1122,6 +1162,7 @@
     G.stateSeq = 0; G.appliedSeq = 0;
     G.againMe = false; G.againPeer = false;
     G.lastPeerSeen = performance.now(); G.lastPeerBeat = 0; G.beatTimer = 0; G.waitingShown = false;
+    G.rtt = 0; G.peerBeatT = 0;
     startPlacement();
     if (r.isHost) broadcast();
     r.on('state', function (s) { G.lastPeerSeen = performance.now(); if (s) applySnapshot(s); });
@@ -1140,6 +1181,12 @@
       Object.keys(all || {}).forEach(function (uid) {
         if (uid !== r.uid && all[uid] && all[uid].t && all[uid].t !== G.lastPeerBeat) {
           G.lastPeerBeat = all[uid].t; G.lastPeerSeen = performance.now();
+          G.peerBeatT = all[uid].t;
+          // eco del battito: e è il nostro timestamp, la differenza è il ping
+          if (all[uid].e) {
+            var ms = Date.now() - all[uid].e;
+            if (ms > 0 && ms < 10000) G.rtt = G.rtt ? G.rtt * 0.7 + ms * 0.3 : ms;
+          }
         }
       });
     });
@@ -1315,7 +1362,7 @@
   function drawBackground() {
     var light = isLight();
     var g = ctx.createLinearGradient(0, 0, 0, H);
-    if (light) { g.addColorStop(0, '#e8f3fb'); g.addColorStop(1, '#c9e2f2'); }
+    if (light) { g.addColorStop(0, '#f3e9d2'); g.addColorStop(0.55, '#dcead9'); g.addColorStop(1, '#b9d6e8'); }
     else { g.addColorStop(0, '#0b2c4b'); g.addColorStop(1, '#041425'); }
     ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
     var t = REDUCED ? 0 : G.time, step = 26;
@@ -2063,6 +2110,7 @@
     var k = e.key;
     var onButton = e.target && e.target.tagName === 'BUTTON';
     if (k === 'Escape' || k === 'p' || k === 'P') {
+      if (k === 'Escape' && fsElement()) return; // Esc esce dal fullscreen, niente pausa
       if ((G.phase === 'place' || G.phase === 'battle' || G.phase === 'over') && !G.passOpen) {
         Sound.init(); togglePause(); e.preventDefault();
       }
@@ -2144,6 +2192,32 @@
   onClick('btn-sound', function () { Sound.toggle(); syncSound(); });
   syncSound();
 
+  // ── fullscreen: pulsante rosso dentro il gioco, anche in menu ──
+  // Safari iPhone non ha il fullscreen degli elementi: pulsante nascosto.
+  // Se la richiesta viene rifiutata (iframe senza allowfullscreen) si nasconde.
+  var btnFs = $('btn-fullscreen');
+  function fsElement() { return document.fullscreenElement || document.webkitFullscreenElement || null; }
+  function fsSupported() {
+    var el = document.documentElement;
+    return !!((document.fullscreenEnabled || document.webkitFullscreenEnabled) &&
+              (el.requestFullscreen || el.webkitRequestFullscreen));
+  }
+  function syncFs() { btnFs.setAttribute('aria-label', fsElement() ? 'Exit fullscreen' : 'Enter fullscreen'); }
+  if (!fsSupported()) btnFs.classList.add('hidden');
+  document.addEventListener('fullscreenchange', syncFs);
+  document.addEventListener('webkitfullscreenchange', syncFs);
+  onClick('btn-fullscreen', function () {
+    try {
+      var pr;
+      if (fsElement()) pr = document.exitFullscreen ? document.exitFullscreen() : document.webkitExitFullscreen();
+      else {
+        var el = document.documentElement;
+        pr = el.requestFullscreen ? el.requestFullscreen() : el.webkitRequestFullscreen();
+      }
+      if (pr && pr.catch) pr.catch(function () { btnFs.classList.add('hidden'); });
+    } catch (err) { btnFs.classList.add('hidden'); }
+  });
+
   /* ------------------------------------------------------------------ */
   /* Loop                                                                 */
   /* ------------------------------------------------------------------ */
@@ -2153,10 +2227,11 @@
     var dt = Math.min(0.05, Math.max(0, (now - last) / 1000)) * (G.speed || 1);
     last = now;
     if (!G.paused && !G.passOpen) update(dt);
+    syncHud();
     draw();
     if (G.mode === 'online' && room && G.phase !== 'menu') {
       G.beatTimer -= dt;
-      if (G.beatTimer <= 0) { G.beatTimer = 2; try { room.setMine({ t: Date.now() }); } catch (e) {} }
+      if (G.beatTimer <= 0) { G.beatTimer = 2; try { room.setMine({ t: Date.now(), e: G.peerBeatT || 0 }); } catch (e) {} }
       var silent = (now - G.lastPeerSeen) / 1000;
       if (silent > 30 && G.phase !== 'over') { leftAlone('Your rival lost the connection or closed the game.'); G.lastPeerSeen = now; }
       else if (silent > 9 && !G.panelOpen && G.phase !== 'over' && !G.waitingShown) {
