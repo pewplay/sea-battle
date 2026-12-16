@@ -3,12 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0a0a0f">
+  <meta name="theme-color" content="#0f4d7a">
   <title>Sea Battle</title>
   <script src="ui/pewplay-theme.js"></script>
   <link rel="stylesheet" href="ui/pewplay-ui.css">
   <link rel="stylesheet" href="style.css">
-  <link rel="stylesheet" href="ui/pewplay-estetica.css">
 </head>
 <body class="menu">
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -30,15 +29,38 @@
   </svg>
   <main id="app">
     <canvas id="cv" tabindex="0" aria-label="Sea Battle game area"></canvas>
-    <header id="bar">
-      <button id="btn-pause" class="pp-iconbtn" type="button" aria-label="Pause">
+    <div id="hud-mode" class="hidden">
+      <div class="mode-name" id="hud-mode-name">vs Computer</div>
+      <div class="mode-sub" id="hud-mode-sub">Sink all five ships</div>
+    </div>
+
+    <div id="scoreboard" class="hidden" aria-live="off">
+      <div class="sb-side left" id="sb-side-l">
+        <div class="sb-name" id="sb-name-l">You</div>
+        <div class="sb-score" id="sb-score-l">5</div>
+        <div class="sb-sub">ships afloat</div>
+      </div>
+      <div class="sb-mid"><span class="sb-rule">SINK ALL 5</span><span id="statusText" aria-live="polite">Deploy your fleet</span></div>
+      <div class="sb-side right" id="sb-side-r">
+        <div class="sb-name" id="sb-name-r">CPU</div>
+        <div class="sb-score" id="sb-score-r">5</div>
+        <div class="sb-sub">ships afloat</div>
+      </div>
+    </div>
+
+    <div id="ping" class="hidden"><span class="dot">●</span> <span id="ping-ms">– ms</span></div>
+
+    <div class="topbar">
+      <button id="btn-fullscreen" class="pp-iconbtn" type="button" aria-label="Enter fullscreen">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <button id="btn-pause" class="pp-iconbtn hidden" type="button" aria-label="Pause">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1.5"/><rect x="14" y="5" width="4" height="14" rx="1.5"/></svg>
       </button>
-      <div id="status" class="pill" aria-live="polite"><span class="dot" aria-hidden="true"></span><span id="statusText">Deploy your fleet</span></div>
       <button id="btn-sound" class="pp-iconbtn" type="button" aria-label="Sound on" aria-pressed="true">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path class="wave" d="M16 8.5a5 5 0 0 1 0 7" fill="none" stroke-width="2" stroke-linecap="round"/></svg>
       </button>
-    </header>
+    </div>
     <div id="placeBar" class="hidden">
       <button id="btnClear" class="pp-btn" type="button">Clear</button>
       <button id="btnRandom" class="pp-btn" type="button">Random</button>
@@ -51,14 +73,14 @@
           <svg class="pp-icon" viewBox="0 0 100 100" aria-hidden="true"><use href="#i-ship"/></svg>
           <div>
             <h1 id="start-title" class="pp-start-title">Sea Battle</h1>
-            <p class="pp-start-lead">Hide your fleet, hunt theirs. A hit earns another shot — first to sink every ship wins.</p>
+            <p class="pp-start-lead">Hide your fleet on the chart, hunt theirs shot by shot. A hit earns another shot — first to sink all five ships wins. The red button top-right is fullscreen.</p>
           </div>
         </header>
         <div class="pp-modes">
           <article class="pp-mode">
             <svg class="pp-mode-art" preserveAspectRatio="xMidYMid slice" viewBox="0 0 160 90" aria-hidden="true"><rect width="160" height="90" fill="#0f4d7a"/><g stroke="rgba(200,230,255,.25)"><path d="M16 0V90M32 0V90M48 0V90M64 0V90M80 0V90M96 0V90M112 0V90M128 0V90M144 0V90M0 15H160M0 30H160M0 45H160M0 60H160M0 75H160"/></g><path d="M22 56 h62 q18 0 26 7 q-8 7 -26 7 H22 q-6 -7 0 -14 Z" fill="#c4d0db" stroke="#22303d" stroke-width="2"/><rect x="36" y="52" width="34" height="22" rx="4" fill="#6e7f90"/><circle cx="46" cy="63" r="6" fill="#e3eaf0"/><circle cx="62" cy="63" r="6" fill="#e3eaf0"/><g stroke="#ff5a3c" stroke-width="4" stroke-linecap="round"><path d="M118 18 l14 14 M132 18 l-14 14"/></g><circle cx="42" cy="24" r="5" fill="#eef7ff"/><rect x="8" y="8" width="34" height="16" rx="8" fill="#161622"/><text x="25" y="19.5" text-anchor="middle" font-family="system-ui,sans-serif" font-size="10" font-weight="800" fill="#fff">CPU</text></svg>
             <h2 class="pp-mode-title">vs Computer</h2>
-            <p class="pp-mode-text">Outguess the enemy admiral.</p>
+            <p class="pp-mode-text">Outguess the enemy admiral at three levels, from a relaxed cruise to a calculating hunter.</p>
             <div class="pp-seg" role="group" aria-label="Computer level">
               <button class="seg-btn lvl" type="button" data-diff="easy">Easy</button>
               <button class="seg-btn lvl" type="button" data-diff="normal">Normal</button>
@@ -69,13 +91,13 @@
           <article class="pp-mode">
             <svg class="pp-mode-art" preserveAspectRatio="xMidYMid slice" viewBox="0 0 160 90" aria-hidden="true"><rect width="160" height="90" fill="#0f4d7a"/><g stroke="rgba(200,230,255,.25)"><path d="M16 0V90M32 0V90M48 0V90M64 0V90M80 0V90M96 0V90M112 0V90M128 0V90M144 0V90M0 15H160M0 30H160M0 45H160M0 60H160M0 75H160"/></g><path d="M14 22 h52 q16 0 22 6 q-6 6 -22 6 H14 q-5 -6 0 -12 Z" fill="#c4d0db" stroke="#22303d" stroke-width="2"/><path d="M74 58 h52 q16 0 22 6 q-6 6 -22 6 H74 q-5 -6 0 -12 Z" fill="#b88d80" stroke="#2e1915" stroke-width="2"/><circle cx="24" cy="80" r="8" fill="#161622"/><text x="24" y="83.5" text-anchor="middle" font-family="system-ui,sans-serif" font-size="10" font-weight="800" fill="#fff">1</text><rect x="128" y="8" width="16" height="16" rx="4" fill="#161622"/><text x="136" y="19.5" text-anchor="middle" font-family="system-ui,sans-serif" font-size="10" font-weight="800" fill="#fff">2</text></svg>
             <h2 class="pp-mode-title">2 players</h2>
-            <p class="pp-mode-text">Pass the device — fleets stay hidden.</p>
+            <p class="pp-mode-text">Pass the device after every miss — both fleets stay hidden behind the pass screen.</p>
             <button id="btn-duo" class="pp-btn primary" type="button">Play</button>
           </article>
           <article class="pp-mode">
             <svg class="pp-mode-art" preserveAspectRatio="xMidYMid slice" viewBox="0 0 160 90" aria-hidden="true"><rect width="160" height="90" fill="#0f4d7a"/><g stroke="rgba(200,230,255,.25)"><path d="M16 0V90M32 0V90M48 0V90M64 0V90M80 0V90M96 0V90M112 0V90M128 0V90M144 0V90M0 15H160M0 30H160M0 45H160M0 60H160M0 75H160"/></g><path d="M30 52 h62 q18 0 26 7 q-8 7 -26 7 H30 q-6 -7 0 -14 Z" fill="#c4d0db" stroke="#22303d" stroke-width="2"/><rect x="44" y="48" width="34" height="22" rx="4" fill="#6e7f90"/><path d="M62 34a26 26 0 0 1 36 0M68 42a16 16 0 0 1 24 0" fill="none" stroke="#ffd66e" stroke-width="3.4" stroke-linecap="round"/><circle cx="80" cy="50" r="3.6" fill="#ffd66e"/></svg>
             <h2 class="pp-mode-title">Online</h2>
-            <p class="pp-mode-text">Play a friend with a code, or a quick match.</p>
+            <p class="pp-mode-text">Play a friend with a code, or a quick match. Both deploy at once; the ping sits bottom-left.</p>
             <button id="btn-online" class="pp-btn primary" type="button">Play online</button>
           </article>
         </div>
@@ -116,6 +138,5 @@
   <script src="multiplayer/pewplay-mp.js"></script>
   <script src="multiplayer/pewplay-lobby.js"></script>
   <script src="game.js"></script>
-  <script src="ui/pewplay-estetica.js"></script>
 </body>
 </html>
