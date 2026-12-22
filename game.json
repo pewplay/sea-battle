@@ -1,9 +1,10 @@
 {
   "$schema": "https://raw.githubusercontent.com/pewplay/pewplay/main/schema/game.schema.json",
   "title": "Sea Battle",
-  "description": "Hide your fleet on a 10x10 grid and hunt the other fleet shot by shot, against the computer, a friend nearby, or online.",
-  "about": "Sea Battle is the classic hidden-fleet duel. Drag your carrier, cruiser, frigate, submarine and patrol boat onto your grid, tap to rotate them, or let the Random button deploy them for you. Ships may not touch, not even at the corners, so every placement is a small puzzle of its own.\n\nThen the shooting starts. Pick a cell in enemy waters and watch the shell fall: a white splash means open sea, a fireball means you found a ship, and every hit earns you another shot. Sink a ship and its burning wreck is revealed, while the water around it is marked as clear.\n\nPlay against the computer admiral at three levels — Easy fires mostly at random, Normal sweeps in a pattern and chases every hit, and Hard calculates where your remaining ships are most likely hiding — or challenge a friend: two players can pass the same device back and forth with fleets hidden, and online you can share a room code or jump into a quick match. The scoreboard at the top shows how many ships each side still has afloat and whose turn it is; online, a small ping readout sits bottom-left. Your wins, losses and best games against the computer are saved for each difficulty.",
-  "howToPlay": "Place all five ships on your grid without letting them touch, then press Start. Take turns firing at the enemy grid: a hit lets you fire again, a miss passes the turn. Sink all five enemy ships before yours are sunk to win. In 2 players mode you pass the device after every miss, so fleets stay hidden; online, both admirals deploy at the same time and the host fires first, swapping after a rematch.",
+  "seoTitle": "Sea Battle: Free 2 Player Naval Game Online",
+  "description": "Sea Battle is a free online naval strategy game: hide your fleet on a 10x10 grid and sink enemy ships against the computer or a friend.",
+  "about": "Sea Battle is the classic hidden-fleet duel. Drag your carrier, cruiser, frigate, submarine and patrol boat onto your grid, tap to rotate them, or let the Random button deploy them for you. Ships may not touch, not even at the corners, so every placement is a small puzzle of its own.\n\nThen the shooting starts. Pick a cell in enemy waters and watch the shell fall: a white splash means open sea, a fireball means you found a ship, and every hit earns you another shot. Sink a ship and its burning wreck is revealed, while the water around it is marked as clear.\n\nPlay against the computer admiral at three levels — Easy fires mostly at random, Normal sweeps in a pattern and chases every hit, and Hard calculates where your remaining ships are most likely hiding — or challenge a friend: two players can pass the same device back and forth with fleets hidden, and online you can share a room code or jump into a quick match. The scoreboard at the top shows how many ships each side still has afloat and whose turn it is. Your wins, losses and best games against the computer are saved for each difficulty.",
+  "howToPlay": "The aim of Sea Battle is to sink all five enemy ships before yours are destroyed. Drag your ships onto the grid and rotate them, or use Random. Ships cannot touch, even diagonally. Press Start, then take turns firing at cells in enemy waters. A hit earns another shot, while a miss passes the turn. Sunk ships are revealed and their surrounding cells are marked clear.\n\nPlay the computer on Easy, Normal or Hard, with harder levels using smarter search patterns. In 2 players mode, pass the device after every miss to keep fleets hidden. Online, both players deploy at once, the host shoots first, and first shot swaps after a rematch. Use a room code or quick match. Computer records are saved by difficulty.",
   "controls": [
     {
       "input": "Drag / Click or tap",
@@ -35,12 +36,20 @@
   ],
   "faq": [
     {
+      "question": "How do you win at Sea Battle?",
+      "answer": "Find and sink all five enemy ships first. Search with a checkerboard pattern, then after two hits in a row, keep firing along that line until the ship is destroyed."
+    },
+    {
+      "question": "Can you play Sea Battle against the computer?",
+      "answer": "Yes. Choose from three levels: Easy fires mostly at random, Normal sweeps in patterns and chases hits, and Hard calculates where your remaining ships are most likely hiding."
+    },
+    {
       "question": "Is Sea Battle free to play?",
       "answer": "Yes, Sea Battle is completely free and runs in your browser with no download or sign-up."
     },
     {
       "question": "Can I play Sea Battle online against a friend?",
-      "answer": "Yes. Choose Online, then share the room code with a friend or start a quick match. Both of you deploy your fleets at the same time, the host fires first, and a hit earns another shot. Your fleet stays hidden: only shots and sunk ships are ever revealed. A small ping readout bottom-left shows the connection."
+      "answer": "Yes. Choose Online, then share the room code with a friend or start a quick match. Both of you deploy your fleets at the same time, the host fires first, and a hit earns another shot. Your fleet stays hidden: only shots and sunk ships are ever revealed."
     },
     {
       "question": "Can two people play on the same device?",
